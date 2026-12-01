@@ -27,6 +27,7 @@ from axiom.api.jobs import (
     demo_ready,
     job_routes,
 )
+from axiom.api.ratelimit import RateLimits
 from axiom.api.schemas import AppOut, Health, Me, Readiness
 from axiom.core.registry import enabled_apps
 from axiom.jobs.store import InMemoryJobStore, JobStore, PostgresJobStore
@@ -146,6 +147,7 @@ def create_app(settings: Settings | None = None, store: JobStore | None = None) 
     )
     app.state.settings = settings
     app.state.store = store
+    app.state.rate_limits = RateLimits.from_settings(settings)
     install_error_handlers(app)
 
     @app.middleware("http")

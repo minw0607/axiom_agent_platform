@@ -151,6 +151,9 @@ services:
         AXIOM_MODE: ${AXIOM_MODE:-demo}
         # Empty means no cap; the cloud demo sets one (scripts/check_week9.py tests it).
         AXIOM_DAILY_JOB_CAP: ${AXIOM_DAILY_JOB_CAP:-}
+        # Requests a minute per API key; set one empty in .env to switch it off (ADR 0018).
+        AXIOM_RATE_LIMIT_WRITES_PER_MINUTE: ${AXIOM_RATE_LIMIT_WRITES_PER_MINUTE-60}
+        AXIOM_RATE_LIMIT_READS_PER_MINUTE: ${AXIOM_RATE_LIMIT_READS_PER_MINUTE-600}
         AXIOM_API_HOST: 0.0.0.0
         DATABASE_URL: postgresql://axiom:axiom@postgres:5432/axiom
         TOOL_GATEWAY_URL: http://tool-gateway:8003/mcp

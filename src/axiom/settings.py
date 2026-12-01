@@ -55,6 +55,17 @@ def _cap(value: str) -> int | None:
     return cap
 
 
+def _per_minute(name: str, default: str) -> int | None:
+    """A per-key rate limit: requests a minute of at least 1, or empty to switch it off."""
+    value = os.environ.get(name, default)
+    if not value.strip():
+        return None
+    limit = int(value)
+    if limit < 1:
+        raise ValueError(f"{name} must be at least 1, or empty to switch the limit off")
+    return limit
+
+
 @dataclass(frozen=True)
 class Settings:
     mode: str = "demo"
@@ -75,6 +86,10 @@ class Settings:
     recordings_override: Path | None = None
     # New jobs allowed per UTC day across all submitters (the public demo); None means no cap.
     daily_job_cap: int | None = None
+    # Requests a minute per API key (threat model T-09); None switches a limit off. Writes
+    # are submissions and reviews; reads are everything else.
+    rate_limit_writes: int | None = None
+    rate_limit_reads: int | None = None
 
     def __post_init__(self) -> None:
         # A key under two roles would get whichever role is checked first, so a reviewer key
@@ -109,6 +124,8 @@ class Settings:
             if os.environ.get("AXIOM_RECORDINGS_DIR")
             else None,
             daily_job_cap=_cap(os.environ.get("AXIOM_DAILY_JOB_CAP", "")),
+            rate_limit_writes=_per_minute("AXIOM_RATE_LIMIT_WRITES_PER_MINUTE", "60"),
+            rate_limit_reads=_per_minute("AXIOM_RATE_LIMIT_READS_PER_MINUTE", "600"),
         )
 
     @property

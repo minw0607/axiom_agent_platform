@@ -42,12 +42,15 @@ PROBLEM_MEANINGS = {
     409: "The memo is not in a state that allows this decision",
     413: "The request body is over 64 KiB",
     422: "The request is invalid",
-    429: "Today's job limit is reached (environments with a daily cap only)",
+    429: "Too many requests for this key, or today's job limit is reached",
 }
 
 
 def problems(*statuses: int) -> dict[int | str, dict[str, Any]]:
-    """The error responses an operation declares in the OpenAPI document."""
+    """The error responses an operation declares in the OpenAPI document. Any operation
+    that needs a key can also be rate limited, so 401 brings 429 with it."""
+    if 401 in statuses and 429 not in statuses:
+        statuses = (*statuses, 429)
     return {
         status: {
             "description": PROBLEM_MEANINGS[status],
