@@ -16,7 +16,7 @@ from axiom.core.agents import AgentOutputError, collect_calls, sensitivity
 from axiom.core.types import ReviewDecision, ReviewError
 from axiom.guardrails import GuardrailResult
 from axiom.mcp_clients.client import acting_as, collect_tool_calls
-from axiom.router.types import FailClosed, ProviderError, Sensitivity
+from axiom.router.types import FailClosed, ProviderError, Sensitivity, TokenCapReached
 from axiom.telemetry.setup import tracer
 
 
@@ -48,6 +48,7 @@ CORE_EXPECTED_ERRORS: tuple[type[Exception], ...] = (
     AgentOutputError,
     ProviderError,
     FailClosed,
+    TokenCapReached,
     DocumentQuarantined,
     GuardrailFailed,
 )

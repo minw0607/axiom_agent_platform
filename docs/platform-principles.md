@@ -99,7 +99,7 @@ It is a living page. Each section gives the principles, then an **In Axiom today
 | Asynchronous jobs: 202, job id, `Location` | 🟢 Built. Polling only; no webhooks yet | ADR 0002 |
 | Idempotency keys on consequential `POST`s | 🟢 Built. Both `POST`s require one, and the OpenAPI document says so | |
 | One error format with stable codes | 🟢 Built. RFC 9457 problem details; each code documented | [api-errors.md](api-errors.md) |
-| `429` with `Retry-After` | ✅ Per-key rate limits for writes and reads, declared on every authenticated operation; token caps still open | [ADR 0018](adr/0018-consumption-limits.md) |
+| `429` with `Retry-After` | ✅ Per-key rate limits for writes and reads, declared on every authenticated operation; a token cap per job in the router | [ADR 0018](adr/0018-consumption-limits.md) |
 | Cursor pagination | ⬜ Not yet. `GET /v1/memos` takes a `limit` only | |
 | Correlation id on every request | 🟡 Partly. Each job has a trace id, shown to auditors; requests don't carry a correlation id | |
 | OAuth2 or managed identity | 🟡 Partly. Role-scoped API keys today; managed identity is week 9 (cloud deployment) | [dev plan](dev-plan.md) |

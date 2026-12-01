@@ -206,7 +206,7 @@ Floods of submissions, oversized uploads, or replayed requests drive cost, exhau
 |---|---|
 | Per-key rate limits and request size limits | **Built** W3 and Dec 1: a 64 KiB request size limit, now also for chunked bodies; per-key token buckets for writes and reads, answered with 429 and `Retry-After` ([ADR 0018](adr/0018-consumption-limits.md)). Per API process, not shared across replicas |
 | Idempotency-Key required; same key with a different body returns 422 | **Built** W3 |
-| Token caps in the router; graph-level timeout per job | Partly built Dec 1: a time limit per job segment fails the job with `job_timeout`, and a job left running by a worker that died fails with `worker_lost` ([ADR 0018](adr/0018-consumption-limits.md)); token caps not yet built |
+| Token caps in the router; graph-level timeout per job | **Built** Dec 1: a time limit per job segment fails the job with `job_timeout`, and a job left running by a worker that died fails with `worker_lost`; a token cap per job in the router fails it with `token_cap_reached` ([ADR 0018](adr/0018-consumption-limits.md)) |
 | MCP inputs bounded (documents per call, characters per document, k, description length, cache size) | **Built** |
 | Public demo accepts catalog IDs only, has no upload path, and has a daily job cap | Planned W9 |
 | Azure budget alerts | Planned W9 |
@@ -319,7 +319,7 @@ The plan (section 10.2) requires these seven threats. All are covered.
 | Priority P1 | 9 |
 | Controls built and tested | Weeks 2–5: MCP authentication and host checks, job isolation, pinned images, secrets kept out of git; the fixed workflow, deterministic ratios, role keys, separation of duties, the review interrupt and checkpointer, the hash-chained evidence log; and ten guardrails (input: PII redaction, injection screen; draft: three rails, number provenance, citation support, PII on output; two cloud-only controls that report `not_evaluated` until connected) |
 | Controls partly built | Reference hashes in the bundle, a separate database role for the worker |
-| Controls not yet built | Tool-list check at startup, per-node tool allowlists, token caps, and everything planned for weeks 6–10 |
+| Controls not yet built | Tool-list check at startup, per-node tool allowlists, and everything planned for weeks 6–10 |
 
 ### Adversarial set v1 (week 5)
 

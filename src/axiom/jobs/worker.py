@@ -25,6 +25,7 @@ from axiom.core.registry import enabled_apps, get_app
 from axiom.core.types import ReviewError, UnknownInput
 from axiom.evidence.log import EventDraft
 from axiom.jobs.store import JobRecord, JobStatus, JobStore, PostgresJobStore
+from axiom.router.budget import token_budget
 from axiom.settings import Settings
 from axiom.telemetry.setup import setup_telemetry, shutdown_telemetry, tracer
 
@@ -36,6 +37,7 @@ ERROR_CODES = {
     "AgentOutputError": "output_validation_failed",
     "ProviderError": "model_unavailable",
     "FailClosed": "no_permitted_model",
+    "TokenCapReached": "token_cap_reached",
     "ReviewError": "review_not_applied",
     "DocumentQuarantined": "document_quarantined",
     "GuardrailFailed": "guardrail_failed",
@@ -64,14 +66,26 @@ class JobTimeout(Exception):
     """A segment of a job ran past AXIOM_JOB_TIMEOUT_SECONDS."""
 
 
-async def within_limit(settings: Settings, work: Awaitable[T]) -> T:
-    """Run one segment of a job under the time limit, if there is one."""
-    if settings.job_timeout_seconds is None:
-        return await work
-    try:
-        return await asyncio.wait_for(work, settings.job_timeout_seconds)
-    except TimeoutError:
-        raise JobTimeout from None
+def tokens_used(result: Mapping[str, Any] | None) -> int:
+    """Model tokens a job has used so far, from the calls its stored result records."""
+    calls = (result or {}).get("model_calls", [])
+    return sum(int(c.get("input_tokens", 0)) + int(c.get("output_tokens", 0)) for c in calls)
+
+
+async def within_limit(
+    settings: Settings, work: Awaitable[T], result: Mapping[str, Any] | None = None
+) -> T:
+    """Run one segment of a job under the time limit and the token cap, where set. The cap
+    counts the tokens the job's earlier segments used (`result`)."""
+    with contextlib.ExitStack() as stack:
+        if settings.job_token_cap is not None:
+            stack.enter_context(token_budget(settings.job_token_cap, tokens_used(result)))
+        if settings.job_timeout_seconds is None:
+            return await work
+        try:
+            return await asyncio.wait_for(work, settings.job_timeout_seconds)
+        except TimeoutError:
+            raise JobTimeout from None
 
 
 def stale_after(settings: Settings) -> timedelta | None:
@@ -221,7 +235,7 @@ async def resume_job(store: JobStore, ctx: Any, settings: Settings, job: JobReco
                 return await app.resume(ctx, job.job_id, review, saver)
 
         try:
-            state = await within_limit(settings, resume())
+            state = await within_limit(settings, resume(), before)
         except ReviewError:
             await _fail(store, job.job_id, before, "review_not_applied")
             return

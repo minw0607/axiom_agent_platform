@@ -1,6 +1,6 @@
 # ADR 0018: Consumption limits: per-key rate limits and a job time limit
 
-**Status:** Accepted (Dec 1, 2026). Closes two open controls of threat [T-09](../threat-model.md) (API abuse and unbounded consumption).
+**Status:** Accepted (Dec 1, 2026). Closes the open controls of threat [T-09](../threat-model.md) (API abuse and unbounded consumption): rate limits, a time limit and token caps.
 
 ## Context
 
@@ -25,6 +25,8 @@ T-09 listed four controls as missing or partial: per-key rate limits (only a 64 
 
 **A time limit per job segment, in the worker.** One segment (the run up to review, or one resume after a decision) that runs past `AXIOM_JOB_TIMEOUT_SECONDS` (900 by default) fails with `job_timeout`. The job keeps the draft it had before that segment, so a reviewer's earlier draft is not lost. Model calls and tools are async throughout, so `asyncio.wait_for` can cancel the segment cleanly.
 
+**A token cap per job, in the router.** A job may use `AXIOM_JOB_TOKEN_CAP` model tokens, input plus output, across every segment (150,000 by default). The largest recorded job, with two revision rounds, used about 34,000, so the cap stops a runaway loop, not a normal job. The worker opens a budget for each segment, starting from the tokens the job's earlier segments recorded; the router checks it before each call and charges it after. A call that would start with the budget spent is refused before it reaches a provider, so a job can go over by at most one call. The job fails with `token_cap_reached`. The exception is its own type, not a provider error, so a node that tolerates an unavailable model (the compliance reviewer records `not_evaluated`) still stops the job. Outside a job (evaluations, tests) there is no budget.
+
 **Lost jobs fail, they are not rerun.** A worker fails any job still `running` after the time limit plus two minutes as `worker_lost`, with a `job_failed` evidence event in the same transaction (`FOR UPDATE SKIP LOCKED`). It checks when it starts and every minute after. A live worker always stops a segment at the time limit, so a job that old has no worker.
 
 **The size limit also covers chunked bodies.** A small ASGI middleware reads a body without `Content-Length` up to 64 KiB, refuses it with 413 past that, and otherwise passes the buffered body on unchanged.
@@ -44,4 +46,5 @@ T-09 listed four controls as missing or partial: per-key rate limits (only a 64 
 - **A timed-out segment's model calls are not in the evidence log.** A run writes its events when it ends; the `job_failed` event records the limit, and the trace in Phoenix still has the calls. Writing events as each node finishes would close this gap, and is a larger change to the worker.
 - **All workers must share one time limit.** A worker with a shorter limit would fail a job that a worker with a longer limit is still running.
 - **If a worker hangs in blocking code past the limit and the grace period,** another worker fails the job, and the hung worker's later write could overwrite that status. Async-only code makes this unlikely; it is recorded as a residual risk.
-- **Still open in T-09:** token caps in the router.
+- **The token count is the provider's.** A provider that reports no usage counts as zero, so the cap does not hold for it; the scripted test recordings record zero, which is why the cap tests replay live recordings or set the counts.
+- **A guardrail that calls a model** (the citation grader) treats a refused call like any failed check, as `not_evaluated`; the job then stops at its next model call.
