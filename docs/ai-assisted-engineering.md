@@ -189,3 +189,9 @@ Lesson: a validator that checks each answer is not the same as one that checks t
 - **A test caught its own bad assumption.** The first resume-timeout test drafted under the 0.2-second limit too, so the draft itself timed out and the review returned 409. The test now drafts without the limit.
 - **Postgres tests run locally now.** A throwaway Postgres 16 in the session ran the 41 tests that had always been skipped outside CI, including the contract tests on Postgres and the new lost-job test.
 
+**Token caps and sealed evidence (Dec 1, phase 4).** Delegated: the last open T-09 control and the week 4 truncation gap in T-10 ([ADR 0018](adr/0018-consumption-limits.md), [ADR 0019](adr/0019-sealed-evidence.md)).
+- **The scripted recordings record zero tokens.** The first cap test passed a job that should have failed: every scripted response says 0 tokens. The cap tests now replay the live recordings, which record real counts, or set the counts on the job directly. Recordings that record no usage are a blind spot for any token-based control, and the ADR says so.
+- **The cap's exception is its own type on purpose.** The compliance reviewer catches provider errors and records `not_evaluated` so a missing model does not stop a memo. A cap raised as a provider error would have been swallowed there, and the job would have carried on to review.
+- **A cloud-only gap found while wiring the key.** The cloud worker scales to zero on a rule that counted only waiting jobs, so a job lost while running would never start a worker to fail it. The rule now counts those too. Terraform could not be run in this session, so the change is checked by reading, not by `terraform validate`.
+- **The test that forges a chain is the one that matters.** It changes an event, recomputes every hash as someone with database access could, shows that the hash check alone passes, and then that the seal check fails.
+

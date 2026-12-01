@@ -256,6 +256,10 @@ def test_evidence_bundle_reconstructs_the_run(client: TestClient, store: InMemor
         "verified": True,
         "events": len(bundle["events"]),
         "first_broken_seq": None,
+        # No seal key in these settings: seals are not evaluated, never passed.
+        "sealed": "not_evaluated",
+        "complete": True,
+        "reason": None,
     }
     assert {c["node"] for c in bundle["model_calls"]} == {
         "intake",

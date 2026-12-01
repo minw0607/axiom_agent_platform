@@ -229,7 +229,9 @@ async def _reviewer(
     return tiles, sections, len(jobs)
 
 
-async def _auditor(store: JobStore) -> tuple[list[Tile], list[DashboardSection], int]:
+async def _auditor(
+    store: JobStore, seal_key: str | None = None
+) -> tuple[list[Tile], list[DashboardSection], int]:
     jobs = await store.list_jobs(None, None, AUDIT_SCAN_LIMIT)
     broken: list[DashboardItem] = []
     failed: list[DashboardItem] = []
@@ -239,11 +241,14 @@ async def _auditor(store: JobStore) -> tuple[list[Tile], list[DashboardSection],
         record = await store.get(j.job_id)
         if record is None:
             continue
-        chain = verify_chain(await store.events(j.job_id))
+        chain = verify_chain(await store.events(j.job_id), seal_key, record.status)
         if not chain.verified:
-            broken.append(
-                _item(j, f"Evidence chain breaks at event {chain.first_broken_seq}", "bad")
+            detail = (
+                f"Evidence chain breaks at event {chain.first_broken_seq}"
+                if chain.sealed != "broken" and chain.complete is not False
+                else f"Evidence record fails its check: {chain.reason}"
             )
+            broken.append(_item(j, detail, "bad"))
         result = record.result or {}
         controls = sorted(
             {g["control"] for g in result.get("guardrails", []) if g.get("outcome") == "triggered"}
@@ -311,7 +316,10 @@ async def _auditor(store: JobStore) -> tuple[list[Tile], list[DashboardSection],
 
 
 async def build_dashboard(
-    store: JobStore, principal: Principal, now: datetime | None = None
+    store: JobStore,
+    principal: Principal,
+    now: datetime | None = None,
+    seal_key: str | None = None,
 ) -> Dashboard:
     now = now or datetime.now(UTC)
     if principal.role == "submitter":
@@ -321,7 +329,7 @@ async def build_dashboard(
         tiles, sections, n = await _reviewer(store, principal, now)
         limit = SCAN_LIMIT
     else:
-        tiles, sections, n = await _auditor(store)
+        tiles, sections, n = await _auditor(store, seal_key)
         limit = AUDIT_SCAN_LIMIT
     return Dashboard(
         role=principal.role,

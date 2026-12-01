@@ -219,6 +219,7 @@ Events are edited, deleted or never written, so the audit record cannot be trust
 |---|---|
 | Append-only log with a SHA-256 hash chain | **Built** W4 |
 | Chain verification in the evidence endpoint | **Built** W7: the audit trail reports whether the chain is intact |
+| Each event sealed with an HMAC under a key the database never holds; the chain's last event checked against the job's status | **Built** Dec 1 ([ADR 0019](adr/0019-sealed-evidence.md)): a rewritten and re-linked chain, and a chain cut short, both fail. Residual: cutting a chain back and rolling the job's status back with it needs chain heads anchored outside the database, not yet built |
 | A control that cannot run records `not_evaluated`; nothing defaults to pass | **Built** W5: a control switched off, failing, or without its cloud service records `not_evaluated` with the reason |
 | The worker's database role cannot update or delete evidence rows | Partly built W4: database triggers refuse UPDATE, DELETE and TRUNCATE on the evidence table; a separate database role is not yet set up |
 

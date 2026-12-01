@@ -98,6 +98,9 @@ class Settings:
     # Model tokens (input plus output) one job may use across all its segments before it
     # fails with token_cap_reached (ADR 0018). None switches the cap off.
     job_token_cap: int | None = None
+    # Seals each evidence event with an HMAC (ADR 0019). Held by the API and the worker,
+    # never by the database. None leaves seals not_evaluated.
+    evidence_seal_key: str | None = None
 
     def __post_init__(self) -> None:
         # A key under two roles would get whichever role is checked first, so a reviewer key
@@ -136,6 +139,7 @@ class Settings:
             rate_limit_reads=_limit("AXIOM_RATE_LIMIT_READS_PER_MINUTE", "600"),
             job_timeout_seconds=_limit("AXIOM_JOB_TIMEOUT_SECONDS", "900"),
             job_token_cap=_limit("AXIOM_JOB_TOKEN_CAP", "150000"),
+            evidence_seal_key=os.environ.get("EVIDENCE_SEAL_KEY") or None,
         )
 
     @property

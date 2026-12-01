@@ -1063,7 +1063,18 @@ function renderAudit(job) {
       " ",
       verified
         ? `All ${e.chain.events} entries link up; none were changed or removed.`
-        : `The chain breaks at entry ${e.chain.first_broken_seq}.`,
+        : e.chain.reason
+          ? `The check failed: ${e.chain.reason}.`
+          : `The chain breaks at entry ${e.chain.first_broken_seq}.`,
+    ),
+    el(
+      "p",
+      { class: "muted" },
+      e.chain.sealed === "verified"
+        ? "Each entry carries a seal that only the platform can make, so the record cannot have been rewritten and re-linked."
+        : e.chain.sealed === "broken"
+          ? "A seal does not match: the record was rewritten after it was written."
+          : "Seals not checked: this environment has no seal key, or the record is older than seals.",
     ),
     el("p", { class: "muted" }, `Requested by ${e.submitter}.`),
     el(

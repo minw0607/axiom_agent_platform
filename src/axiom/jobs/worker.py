@@ -354,7 +354,7 @@ def main() -> None:
     if not settings.database_url:
         raise SystemExit("DATABASE_URL is required for the worker")
     setup_telemetry("axiom-worker", settings.otel_endpoint)
-    store = PostgresJobStore(settings.database_url)
+    store = PostgresJobStore(settings.database_url, settings.evidence_seal_key)
 
     async def run() -> None:
         await store.init()

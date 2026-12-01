@@ -282,3 +282,25 @@ def test_a_lost_running_job_fails_with_its_evidence(store: PostgresJobStore) -> 
     assert verify_chain(events).verified
     still = asyncio.run(store.get(queued.job.job_id))
     assert still is not None and still.status == "queued"
+
+
+def test_events_are_sealed_and_older_rows_read_as_unsealed(store: PostgresJobStore) -> None:
+    from axiom.evidence.log import seal_of
+
+    sealed = PostgresJobStore(store.url, seal_key="pg-seal-key")
+    asyncio.run(sealed.init())
+    old = asyncio.run(store.submit("rm-a", "k-old", "h", "pkg-01"))
+    new = asyncio.run(sealed.submit("rm-a", "k-new", "h", "pkg-01"))
+    assert old.job is not None and new.job is not None
+    asyncio.run(
+        sealed.append_events(
+            new.job.job_id, [EventDraft(type="job_started", actor="w", payload={})]
+        )
+    )
+    events = asyncio.run(sealed.events(new.job.job_id))
+    assert [e.seal == seal_of("pg-seal-key", e.hash) for e in events] == [True, True]
+    check = verify_chain(events, "pg-seal-key", "running")
+    assert check.verified and check.sealed == "verified"
+    unsealed = asyncio.run(store.events(old.job.job_id))
+    assert unsealed[0].seal is None
+    assert verify_chain(unsealed, "pg-seal-key", "queued").sealed == "not_evaluated"

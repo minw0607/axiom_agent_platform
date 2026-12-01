@@ -122,7 +122,9 @@ def create_app(settings: Settings | None = None, store: JobStore | None = None) 
     settings = settings or Settings.from_env()
     if store is None:
         store = (
-            PostgresJobStore(settings.database_url) if settings.database_url else InMemoryJobStore()
+            PostgresJobStore(settings.database_url, settings.evidence_seal_key)
+            if settings.database_url
+            else InMemoryJobStore(settings.evidence_seal_key)
         )
 
     @contextlib.asynccontextmanager
@@ -252,7 +254,7 @@ def create_app(settings: Settings | None = None, store: JobStore | None = None) 
     async def dashboard(
         principal: Annotated[Principal, Depends(require("submitter", "reviewer", "auditor"))],
     ) -> Dashboard:
-        return await build_dashboard(store, principal)
+        return await build_dashboard(store, principal, seal_key=settings.evidence_seal_key)
 
     for a in apps.values():
         # Each app's routes, then its route from before ADR 0016, then its other routes.

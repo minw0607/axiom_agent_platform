@@ -58,7 +58,13 @@ resource "azurerm_container_app" "api" {
   }
 
   dynamic "secret" {
-    for_each = toset(["database-url", "submitter-api-keys", "reviewer-api-keys", "auditor-api-keys"])
+    for_each = toset([
+      "database-url",
+      "submitter-api-keys",
+      "reviewer-api-keys",
+      "auditor-api-keys",
+      "evidence-seal-key",
+    ])
     content {
       name                = secret.key
       identity            = azurerm_user_assigned_identity.apps.id
@@ -118,6 +124,10 @@ resource "azurerm_container_app" "api" {
         name        = "AUDITOR_API_KEYS"
         secret_name = "auditor-api-keys"
       }
+      env {
+        name        = "EVIDENCE_SEAL_KEY"
+        secret_name = "evidence-seal-key"
+      }
 
       liveness_probe {
         transport = "HTTP"
@@ -167,7 +177,7 @@ resource "azurerm_container_app" "worker" {
   }
 
   dynamic "secret" {
-    for_each = toset(["database-url", "tool-gateway-tokens"])
+    for_each = toset(["database-url", "tool-gateway-tokens", "evidence-seal-key"])
     content {
       name                = secret.key
       identity            = azurerm_user_assigned_identity.apps.id
@@ -202,15 +212,21 @@ resource "azurerm_container_app" "worker" {
         name        = "TOOL_GATEWAY_TOKENS"
         secret_name = "tool-gateway-tokens"
       }
+      env {
+        name        = "EVIDENCE_SEAL_KEY"
+        secret_name = "evidence-seal-key"
+      }
     }
 
     # The same statuses the worker claims (JobStore.claim_next): new jobs, and jobs a
-    # reviewer sent back or approved.
+    # reviewer sent back or approved. Also a job left running by a worker that died, past
+    # the time limit (900 s) plus the grace period (120 s), so that a worker starts and fails
+    # it as worker_lost (ADR 0018); otherwise a scaled-to-zero worker would never see it.
     custom_scale_rule {
       name             = "jobs-waiting"
       custom_rule_type = "postgresql"
       metadata = {
-        query                      = "SELECT count(*) FROM jobs WHERE status IN ('queued', 'revising', 'finalizing')"
+        query                      = "SELECT count(*) FROM jobs WHERE status IN ('queued', 'revising', 'finalizing') OR (status = 'running' AND updated_at < now() - interval '1020 seconds')"
         targetQueryValue           = "1"
         activationTargetQueryValue = "0"
       }

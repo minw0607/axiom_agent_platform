@@ -22,3 +22,4 @@ Each ADR records one decision, the options considered, and the trade-offs. Files
 | [0016](0016-app-contract.md) | The contract between the platform core and an app | A service per app, app packages registered with the core, a configuration-only workflow engine; a route per app, one generic route, a new API version | Phase 4 | Proposed |
 | [0017](0017-model-review-live-thresholds.md) | Live thresholds for model documentation review | Keep the scripted ceiling, excuse the known misses, gate a little below the live run | Phase 4 | Accepted |
 | [0018](0018-consumption-limits.md) | Consumption limits: per-key rate limits and a job time limit | A proxy or API management, a shared limiter, in-process buckets; requeue or fail lost jobs | Phase 4 | Accepted |
+| [0019](0019-sealed-evidence.md) | Sealed evidence chains and a completeness check | Hash chain only, a separate database role, HMAC seals, signatures, external anchoring | Phase 4 | Accepted |

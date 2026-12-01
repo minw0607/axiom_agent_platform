@@ -44,6 +44,7 @@ T-09 listed four controls as missing or partial: per-key rate limits (only a 64 
 
 - **Per process, not per deployment.** With several API replicas, each applies its own allowance, so a key could get N times the rate. Revisit with a shared store if the API scales out.
 - **A timed-out segment's model calls are not in the evidence log.** A run writes its events when it ends; the `job_failed` event records the limit, and the trace in Phoenix still has the calls. Writing events as each node finishes would close this gap, and is a larger change to the worker.
+- **A scaled-to-zero worker** (the cloud demo) would never start for a lost job, because its scaling rule counted only waiting jobs. The rule also counts a job running past the time limit plus the grace period, so a worker starts and fails it.
 - **All workers must share one time limit.** A worker with a shorter limit would fail a job that a worker with a longer limit is still running.
 - **If a worker hangs in blocking code past the limit and the grace period,** another worker fails the job, and the hung worker's later write could overwrite that status. Async-only code makes this unlikely; it is recorded as a residual risk.
 - **The token count is the provider's.** A provider that reports no usage counts as zero, so the cap does not hold for it; the scripted test recordings record zero, which is why the cap tests replay live recordings or set the counts.

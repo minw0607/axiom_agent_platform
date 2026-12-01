@@ -316,6 +316,7 @@ def job_routes(
         if job is None or job.app_id != app.app_id:
             raise Problem(404, "not-found", f"No such {noun} job")
         events = await store.events(job_id)
-        return app.to_evidence(job, events, verify_chain(events))
+        check = verify_chain(events, settings.evidence_seal_key, job.status)
+        return app.to_evidence(job, events, check)
 
     return router

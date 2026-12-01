@@ -188,7 +188,8 @@ def _utc_midnight(moment: datetime) -> datetime:
 
 
 class InMemoryJobStore:
-    def __init__(self) -> None:
+    def __init__(self, seal_key: str | None = None) -> None:
+        self.seal_key = seal_key
         self.jobs: dict[str, JobRecord] = {}
         self.keys: dict[tuple[str, str], tuple[str, str, datetime]] = {}
         self.evidence: dict[str, list[EvidenceEvent]] = {}
@@ -239,6 +240,7 @@ class InMemoryJobStore:
                 [submitted_event(submitter, package_id, request_hash, app_id)],
                 None,
                 now,
+                self.seal_key,
             )
             return SubmitResult(job=job)
 
@@ -291,7 +293,7 @@ class InMemoryJobStore:
     async def append_events(self, job_id: str, drafts: list[EventDraft]) -> list[EvidenceEvent]:
         async with self._lock:
             existing = self.evidence.setdefault(job_id, [])
-            new = chain(job_id, drafts, existing[-1] if existing else None, _now())
+            new = chain(job_id, drafts, existing[-1] if existing else None, _now(), self.seal_key)
             existing.extend(new)
             return new
 
@@ -317,7 +319,13 @@ class InMemoryJobStore:
                 )
                 existing = self.evidence.setdefault(job_id, [])
                 existing.extend(
-                    chain(job_id, [lost_event(code)], existing[-1] if existing else None, now)
+                    chain(
+                        job_id,
+                        [lost_event(code)],
+                        existing[-1] if existing else None,
+                        now,
+                        self.seal_key,
+                    )
                 )
             return stale
 
@@ -360,7 +368,9 @@ class InMemoryJobStore:
             )
             self.jobs[job_id] = job
             existing = self.evidence.setdefault(job_id, [])
-            existing.extend(chain(job_id, [review_event(review)], existing[-1], _now()))
+            existing.extend(
+                chain(job_id, [review_event(review)], existing[-1], _now(), self.seal_key)
+            )
             return ReviewResult(job=job, review=review)
 
     @asynccontextmanager
@@ -415,6 +425,8 @@ CREATE TABLE IF NOT EXISTS evidence_events (
     hash       TEXT NOT NULL,
     PRIMARY KEY (job_id, seq)
 );
+-- An HMAC of hash under a key the database never holds (ADR 0019); NULL for older events.
+ALTER TABLE evidence_events ADD COLUMN IF NOT EXISTS seal TEXT;
 CREATE OR REPLACE FUNCTION evidence_events_append_only() RETURNS trigger AS $$
 BEGIN
     RAISE EXCEPTION 'evidence_events is append-only';
@@ -428,14 +440,16 @@ CREATE TRIGGER evidence_events_no_truncate BEFORE TRUNCATE ON evidence_events
     FOR EACH STATEMENT EXECUTE FUNCTION evidence_events_append_only();
 """
 
-_EVENT_COLUMNS = "job_id, seq, type, actor, at, payload, prev_hash, hash"
+_EVENT_COLUMNS = "job_id, seq, type, actor, at, payload, prev_hash, hash, seal"
 
 
 def _event(row: tuple[Any, ...]) -> EvidenceEvent:
     return EvidenceEvent(**dict(zip(_EVENT_COLUMNS.split(", "), row, strict=True)))
 
 
-async def _append(conn: Any, job_id: str, drafts: list[EventDraft]) -> list[EvidenceEvent]:
+async def _append(
+    conn: Any, job_id: str, drafts: list[EventDraft], seal_key: str | None
+) -> list[EvidenceEvent]:
     """Append within the caller's transaction, serialized per job by an advisory lock."""
     await conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"evidence:{job_id}",))
     cur = await conn.execute(
@@ -443,12 +457,22 @@ async def _append(conn: Any, job_id: str, drafts: list[EventDraft]) -> list[Evid
         (job_id,),
     )
     row = await cur.fetchone()
-    new = chain(job_id, drafts, None if row is None else _event(row), _now())
+    new = chain(job_id, drafts, None if row is None else _event(row), _now(), seal_key)
     for e in new:
         await conn.execute(
             f"INSERT INTO evidence_events ({_EVENT_COLUMNS}) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-            (e.job_id, e.seq, e.type, e.actor, e.at, json.dumps(e.payload), e.prev_hash, e.hash),
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                e.job_id,
+                e.seq,
+                e.type,
+                e.actor,
+                e.at,
+                json.dumps(e.payload),
+                e.prev_hash,
+                e.hash,
+                e.seal,
+            ),
         )
     return new
 
@@ -469,8 +493,9 @@ def _review_row(row: tuple[Any, ...]) -> ReviewDecision:
 
 
 class PostgresJobStore:
-    def __init__(self, url: str) -> None:
+    def __init__(self, url: str, seal_key: str | None = None) -> None:
         self.url = url
+        self.seal_key = seal_key
 
     async def _connect(self) -> Any:
         import psycopg
@@ -542,7 +567,10 @@ class PostgresJobStore:
                 (submitter, idem_key, request_hash, job_id),
             )
             await _append(
-                conn, job_id, [submitted_event(submitter, package_id, request_hash, app_id)]
+                conn,
+                job_id,
+                [submitted_event(submitter, package_id, request_hash, app_id)],
+                self.seal_key,
             )
             return SubmitResult(job=_record(job_row))
 
@@ -600,7 +628,7 @@ class PostgresJobStore:
 
     async def append_events(self, job_id: str, drafts: list[EventDraft]) -> list[EvidenceEvent]:
         async with await self._connect() as conn, conn.transaction():
-            return await _append(conn, job_id, drafts)
+            return await _append(conn, job_id, drafts, self.seal_key)
 
     async def fail_stale(self, older_than: timedelta, code: str) -> list[str]:
         """Fail running jobs not updated for `older_than`, each with its evidence event, in
@@ -615,7 +643,7 @@ class PostgresJobStore:
             )
             stale = [row[0] for row in await cur.fetchall()]
             for job_id in stale:
-                await _append(conn, job_id, [lost_event(code)])
+                await _append(conn, job_id, [lost_event(code)], self.seal_key)
         return sorted(stale)
 
     async def events(self, job_id: str) -> list[EvidenceEvent]:
@@ -683,7 +711,7 @@ class PostgresJobStore:
                 ),
             )
             updated = await cur.fetchone()
-            await _append(conn, job_id, [review_event(review)])
+            await _append(conn, job_id, [review_event(review)], self.seal_key)
             return ReviewResult(job=_record(updated) if updated else job, review=review)
 
     def checkpointer(self) -> AbstractAsyncContextManager[BaseCheckpointSaver[Any]]:

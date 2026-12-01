@@ -2,7 +2,8 @@
 
 The `demo-keys` service runs this once before the other containers start. It writes one API
 key per role, a secret for each MCP tool service, and a tool gateway token for each workflow
-step and for the operator scripts (ADR 0014) to a file (default `.demo/keys.env` in the
+step and for the operator scripts (ADR 0014), and the key that seals the evidence log
+(ADR 0019), to a file (default `.demo/keys.env` in the
 repo). Each container reads only the values it needs through `docker/with-demo-keys.sh`. A
 value set in `.env` always wins; generated values only fill what `.env` leaves empty. The
 file is kept across restarts, so the keys stay the same until it is deleted; a value missing
@@ -40,7 +41,14 @@ GATEWAY_STEPS = (
     "credit_memo.finalize",
     "model_review.provisions",
 )
-SECRETS = ("GKN_MCP_SECRET", "REGULUS_MCP_SECRET", "TOOL_GATEWAY_OPERATOR_TOKEN")
+# EVIDENCE_SEAL_KEY seals the evidence log (ADR 0019): the API and worker get it, the
+# database never does.
+SECRETS = (
+    "GKN_MCP_SECRET",
+    "REGULUS_MCP_SECRET",
+    "TOOL_GATEWAY_OPERATOR_TOKEN",
+    "EVIDENCE_SEAL_KEY",
+)
 REQUIRED = (*SECRETS, "TOOL_GATEWAY_TOKENS", *ROLES)
 
 
