@@ -324,3 +324,33 @@ button.cite:hover, button.cite[aria-expanded="true"] { color: var(--accent); bor
 .why-inputs { width: auto; }
 .why-inputs td, .why-inputs th { white-space: nowrap; vertical-align: top; }
 .why-inputs td:last-child, .why-inputs th:last-child { text-align: left; white-space: normal; min-width: 14rem; }
+
+/* Apps on the platform (ADR 0016): one button per app, shown when there is more than one. */
+.app-switch {
+  display: flex;
+  gap: 6px;
+  padding: 8px;
+}
+.app-button {
+  flex: 1;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.9em;
+  cursor: pointer;
+}
+.app-button[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+.cite.provision {
+  cursor: default;
+  opacity: 0.85;
+}
+.pill.tag {
+  margin-left: 6px;
+}

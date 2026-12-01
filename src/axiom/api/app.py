@@ -200,7 +200,10 @@ def create_app(settings: Settings | None = None, store: JobStore | None = None) 
     async def list_apps(
         principal: Annotated[Principal, Depends(require("submitter", "reviewer", "auditor"))],
     ) -> list[AppOut]:
-        return [AppOut(app_id=a.app_id, title=a.title, roles=dict(a.roles)) for a in apps.values()]
+        return [
+            AppOut(app_id=a.app_id, title=a.title, noun=a.noun, roles=dict(a.roles))
+            for a in apps.values()
+        ]
 
     build_openapi = app.openapi
 

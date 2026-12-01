@@ -128,6 +128,7 @@ class AppOut(BaseModel):
 
     app_id: str
     title: str
+    noun: str = Field(description='What a job produces, such as "memo" or "report"')
     roles: dict[Literal["submitter", "reviewer", "auditor"], str] = Field(
         description="What each platform role is called in this app"
     )

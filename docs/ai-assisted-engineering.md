@@ -195,3 +195,9 @@ Lesson: a validator that checks each answer is not the same as one that checks t
 - **A cloud-only gap found while wiring the key.** The cloud worker scales to zero on a rule that counted only waiting jobs, so a job lost while running would never start a worker to fail it. The rule now counts those too. Terraform could not be run in this session, so the change is checked by reading, not by `terraform validate`.
 - **The test that forges a chain is the one that matters.** It changes an event, recomputes every hash as someone with database access could, shows that the hash check alone passes, and then that the seal check fails.
 
+**Model documentation review on the review page (Dec 1, phase 4).** Delegated: a dashboard per app, an app switcher, and app 2's report view, all in the existing plain JavaScript page.
+- **The core held credit memo logic.** The dashboard's "high-severity risk" rule read credit memo fields directly, against ADR 0016. It moved into the app behind a new `App.attention()` hook; app 2 puts critical checklist gaps first.
+- **Schemathesis caught a contract mismatch at once.** The new `app_id` filter accepted any string in the schema but refused unknown apps, so a valid request by the schema got 422. The OpenAPI document now lists the enabled apps as an enum.
+- **Driving the page in a browser found what the unit tests could not.** `/v1/apps` gave no noun ("memo", "report"), so the page's wording code threw during sign-in, and the error path then dropped the key: the next request was a 401 that looked like an auth bug. `/v1/apps` now returns `noun`. The run then covered submit, the validator's queue and report, "Explain this" on a documentation line, accepting the findings, the auditor's sealed trail, and phone width, with no console errors.
+- **Wording is a control here.** App 2 must never read as approving a model, so its approved status is shown as "Findings accepted", and a test pins that.
+
