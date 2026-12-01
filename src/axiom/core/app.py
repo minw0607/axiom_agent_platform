@@ -33,6 +33,9 @@ class App(Protocol):
     title: str
     noun: str  # what a job produces, in API messages: "memo", "report"
     roles: Mapping[Role, str]  # what the core's three roles are called in this app
+    # What puts a waiting job first in the reviewer's queue, in words: "high-severity risk"
+    attention_label: str
+    attention_detail: str
 
     # The review loop
     max_revisions: int
@@ -91,6 +94,10 @@ class App(Protocol):
 
     def node_details(self, node: str, result: Mapping[str, Any]) -> dict[str, Any]:
         """Extra fields for a node's node_completed event."""
+
+    def attention(self, result: Mapping[str, Any]) -> list[str]:
+        """Codes in a stored result that need a reviewer's attention first (ADR 0016): the
+        dashboard puts jobs with any at the front of the review queue."""
 
     def to_public(self, job: JobRecord) -> BaseModel: ...
 

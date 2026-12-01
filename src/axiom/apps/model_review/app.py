@@ -142,6 +142,8 @@ class ModelReviewApp:
     app_id = APP_ID
     title = "Model documentation review"
     noun = "report"
+    attention_label = "critical checklist gap"
+    attention_detail = "Critical checklist items missing or empty"
     max_revisions = MAX_HUMAN_REVISIONS
     state_modules = (domain,)
     request_model = ModelReviewRequest
@@ -210,6 +212,10 @@ class ModelReviewApp:
 
     def node_details(self, node: str, result: Mapping[str, Any]) -> dict[str, Any]:
         return node_details(node, result)
+
+    def attention(self, result: Mapping[str, Any]) -> list[str]:
+        """Critical checklist items that are missing or empty."""
+        return list((result.get("completeness") or {}).get("critical_gaps") or [])
 
     def to_public(self, job: JobRecord) -> ReviewJob:
         return to_public(job)

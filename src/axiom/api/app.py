@@ -11,7 +11,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.dependencies.models import Dependant
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
@@ -221,6 +221,12 @@ def create_app(settings: Settings | None = None, store: JobStore | None = None) 
             if ids:
                 body = spec["components"]["schemas"][a.request_model.__name__]
                 body["properties"]["package_id"]["enum"] = ids
+        # The dashboard's app_id takes only an enabled app.
+        for param in spec["paths"]["/v1/dashboard"]["get"].get("parameters", []):
+            if param["name"] == "app_id":
+                for variant in param["schema"].get("anyOf", [param["schema"]]):
+                    if variant.get("type") == "string":
+                        variant["enum"] = list(apps)
         return spec
 
     app.openapi = openapi  # type: ignore[method-assign]
@@ -247,14 +253,22 @@ def create_app(settings: Settings | None = None, store: JobStore | None = None) 
         response_model=Dashboard,
         tags=["memos"],
         summary="A summary for the signed-in role",
-        description="Relationship managers see their own requests; credit officers the review "
-        "queue, riskiest first; auditors integrity checks, failures and decisions.",
-        responses=problems(401),
+        description="Submitters see their own requests; reviewers the review queue, the jobs "
+        "that need attention first; auditors integrity checks, failures and decisions. With "
+        "app_id, one app's jobs in its own words; without it, every job.",
+        responses=problems(401, 422),
     )
     async def dashboard(
         principal: Annotated[Principal, Depends(require("submitter", "reviewer", "auditor"))],
+        app_id: Annotated[str | None, Query(max_length=64)] = None,
     ) -> Dashboard:
-        return await build_dashboard(store, principal, seal_key=settings.evidence_seal_key)
+        if app_id is not None and app_id not in apps:
+            raise RequestValidationError(
+                [{"loc": ("query", "app_id"), "msg": "Not an enabled app", "type": "enum"}]
+            )
+        return await build_dashboard(
+            store, principal, seal_key=settings.evidence_seal_key, app_id=app_id
+        )
 
     for a in apps.values():
         # Each app's routes, then its route from before ADR 0016, then its other routes.

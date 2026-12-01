@@ -120,7 +120,7 @@ class MemoList(BaseModel):
 
 
 def to_summary(job: JobSummary) -> MemoSummary:
-    return MemoSummary(**job.model_dump(exclude={"submitter"}))
+    return MemoSummary(**job.model_dump(exclude={"submitter", "app_id"}))
 
 
 class AppOut(BaseModel):

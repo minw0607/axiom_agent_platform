@@ -144,6 +144,8 @@ class CreditMemoApp:
     app_id = APP_ID
     title = "Credit memo"
     noun = "memo"
+    attention_label = "high-severity risk"
+    attention_detail = "High-severity risk flags or policy findings"
     max_revisions = MAX_HUMAN_REVISIONS
     state_modules = (domain,)
     request_model = MemoRequest
@@ -214,6 +216,16 @@ class CreditMemoApp:
 
     def node_details(self, node: str, result: Mapping[str, Any]) -> dict[str, Any]:
         return node_details(node, result)
+
+    def attention(self, result: Mapping[str, Any]) -> list[str]:
+        """High-severity risk flags and triggered high-severity policy findings."""
+        flags = [f["code"] for f in result.get("risk_flags", []) if f.get("severity") == "high"]
+        findings = [
+            f["rule_id"]
+            for f in result.get("findings", [])
+            if f.get("outcome") == "triggered" and f.get("severity") == "high"
+        ]
+        return list(dict.fromkeys(flags + findings))
 
     def to_public(self, job: JobRecord) -> MemoJob:
         return to_public(job)

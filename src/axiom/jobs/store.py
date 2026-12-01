@@ -88,6 +88,7 @@ class JobSummary(BaseModel):
     updated_at: datetime
     draft_recommendation: str | None = None
     human_revisions: int = 0
+    app_id: str = DEFAULT_APP_ID
 
 
 def summary(job: JobRecord) -> JobSummary:
@@ -590,7 +591,7 @@ class PostgresJobStore:
         async with await self._connect() as conn:
             cur = await conn.execute(
                 "SELECT job_id, status, package_id, submitter, created_at, updated_at, "
-                "result->'draft'->>'draft_recommendation', human_revisions FROM jobs "
+                "result->'draft'->>'draft_recommendation', human_revisions, app_id FROM jobs "
                 "WHERE (%(sub)s::text IS NULL OR submitter = %(sub)s) "
                 "AND (%(st)s::text[] IS NULL OR status = ANY(%(st)s)) "
                 "AND (%(app)s::text IS NULL OR app_id = %(app)s) "
