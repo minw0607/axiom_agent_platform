@@ -17,6 +17,7 @@ from axiom.apps.model_review.catalog import list_packages, load_package, package
 from axiom.apps.model_review.graph import (
     APP_ID,
     ReviewState,
+    build_workflow,
     paused_for_review,
     resume_workflow,
     run_workflow,
@@ -34,6 +35,7 @@ from axiom.apps.model_review.schemas import (
 from axiom.apps.model_review.tools.checklist import load_checklist
 from axiom.core.app import Role
 from axiom.core.types import MAX_HUMAN_REVISIONS, ReviewDecision
+from axiom.core.workflow import checkpointed_state
 from axiom.evidence.log import ChainCheck, EvidenceEvent
 from axiom.jobs.store import JobRecord
 from axiom.mcp_clients.client import GatewayClient, MCPToolClient
@@ -203,6 +205,11 @@ class ModelReviewApp:
         checkpointer: BaseCheckpointSaver[Any],
     ) -> ReviewState:
         return await resume_workflow(ctx, job_id, review, checkpointer)
+
+    async def snapshot(
+        self, ctx: Any, job_id: str, checkpointer: BaseCheckpointSaver[Any]
+    ) -> Mapping[str, Any] | None:
+        return await checkpointed_state(build_workflow(ctx, checkpointer), job_id)
 
     def paused_for_review(self, state: Mapping[str, Any]) -> bool:
         return paused_for_review(state)  # type: ignore[arg-type]

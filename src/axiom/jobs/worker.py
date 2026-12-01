@@ -199,8 +199,12 @@ async def process_job(store: JobStore, ctx: Any, settings: Settings, job: JobRec
         try:
             state = await within_limit(settings, run())
         except JobTimeout:
+            await record_finished_steps(store, app, ctx, job.job_id, {})
             await _timed_out(store, job.job_id, job.result, settings)
             return
+        except Exception:
+            await record_finished_steps(store, app, ctx, job.job_id, {})
+            raise
         result = app.serialize(state, ctx)
         result["trace_id"] = trace_id
         await store.append_events(job.job_id, run_events(result, app=app))
@@ -240,8 +244,12 @@ async def resume_job(store: JobStore, ctx: Any, settings: Settings, job: JobReco
             await _fail(store, job.job_id, before, "review_not_applied")
             return
         except JobTimeout:
+            await record_finished_steps(store, app, ctx, job.job_id, before)
             await _timed_out(store, job.job_id, job.result, settings)
             return
+        except Exception:
+            await record_finished_steps(store, app, ctx, job.job_id, before)
+            raise
         result = app.serialize(state, ctx)
         result["trace_id"] = before.get("trace_id")
         await store.append_events(
@@ -257,6 +265,33 @@ async def resume_job(store: JobStore, ctx: Any, settings: Settings, job: JobReco
         )
         status = await _settle(store, app, job.job_id, state, result)
         span.set_attribute("axiom.job.status", status)
+
+
+async def record_finished_steps(
+    store: JobStore, app: App, ctx: Any, job_id: str, before: Mapping[str, Any]
+) -> None:
+    """When a segment stops early (time limit, crash), record the evidence of the steps it
+    finished, read from the last checkpoint: their model calls, tool calls, safety checks and
+    completions. `before` is the stored result from earlier segments, already recorded. A
+    failure here is logged, never raised: the job still fails with its own reason."""
+    try:
+        async with store.checkpointer() as saver:
+            state = await app.snapshot(ctx, job_id, saver)
+        if not state:
+            return
+        result = app.serialize(state, ctx)
+        events = run_events(
+            result,
+            len(before.get("model_calls", [])),
+            len(before.get("completed", [])),
+            len(before.get("guardrails", [])),
+            len(before.get("tool_calls", [])),
+            app=app,
+        )
+        if events:
+            await store.append_events(job_id, events)
+    except Exception:
+        log.exception("could not record the finished steps of job %s", job_id)
 
 
 async def _settle(

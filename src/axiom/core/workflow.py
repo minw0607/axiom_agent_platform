@@ -135,3 +135,10 @@ def after_review(state: Mapping[str, Any]) -> str:
 
 def thread(job_id: str) -> dict[str, Any]:
     return {"configurable": {"thread_id": job_id}}
+
+
+async def checkpointed_state(workflow: Any, job_id: str) -> Mapping[str, Any] | None:
+    """The job's state as of its last checkpoint: after the last step that finished. The
+    worker records evidence from it when a segment stops early (ADR 0018)."""
+    snapshot = await workflow.aget_state(thread(job_id))
+    return dict(snapshot.values) if snapshot is not None and snapshot.values else None

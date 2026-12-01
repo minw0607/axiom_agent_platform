@@ -136,3 +136,57 @@ def test_time_limit_setting(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AXIOM_JOB_TIMEOUT_SECONDS", "0")
     with pytest.raises(ValueError, match="at least 1"):
         Settings.from_env()
+
+
+# A segment that stops early still leaves evidence for the steps that finished: the worker
+# reads them from the last checkpoint (ADR 0018).
+
+
+class HangAfter:
+    """A router that answers the first `n` calls, then never answers."""
+
+    def __init__(self, router: Any, n: int) -> None:
+        self.router, self.n, self.calls = router, n, 0
+
+    async def complete(self, request: Any) -> Any:
+        self.calls += 1
+        if self.calls > self.n:
+            await asyncio.sleep(30)
+        return await self.router.complete(request)
+
+
+def test_a_timed_out_run_records_the_steps_that_finished(
+    client: TestClient, store: InMemoryJobStore
+) -> None:
+    ctx = build_context(TIMED)
+    ctx.router = HangAfter(ctx.router, 5)  # intake's five extraction calls answer; analyst hangs
+    job_id = submit(client).json()["job_id"]
+    settings = replace(TIMED, job_timeout_seconds=1.0)
+    assert asyncio.run(run_once(store, ctx, settings))
+    assert store.jobs[job_id].error_code == "job_timeout"
+    events = store.evidence[job_id]
+    kinds = [(e.type, e.payload.get("node")) for e in events]
+    assert ("model_call", "intake") in kinds and ("node_completed", "intake") in kinds
+    assert events[-1].type == "job_failed" and events[-1].payload["error_code"] == "job_timeout"
+    # Recorded once, before the failure, and the chain still verifies.
+    assert sum(k == ("node_completed", "intake") for k in kinds) == 1
+    assert verify_chain(events, None, "failed").verified
+
+
+def test_a_crash_records_the_steps_that_finished(
+    client: TestClient, store: InMemoryJobStore
+) -> None:
+    class CrashAfter(HangAfter):
+        async def complete(self, request: Any) -> Any:
+            self.calls += 1
+            if self.calls > self.n:
+                raise RuntimeError("worker bug")
+            return await self.router.complete(request)
+
+    ctx = build_context(TIMED)
+    ctx.router = CrashAfter(ctx.router, 5)
+    job_id = submit(client).json()["job_id"]
+    assert asyncio.run(run_once(store, ctx, replace(TIMED, job_timeout_seconds=60)))
+    assert store.jobs[job_id].error_code == "internal_error"
+    kinds = [(e.type, e.payload.get("node")) for e in store.evidence[job_id]]
+    assert ("node_completed", "intake") in kinds

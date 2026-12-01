@@ -19,6 +19,7 @@ from axiom.apps.credit_memo.explain import PolicyClause, policy_clause
 from axiom.apps.credit_memo.graph import (
     APP_ID,
     MemoState,
+    build_workflow,
     paused_for_review,
     resume_workflow,
     run_workflow,
@@ -35,6 +36,7 @@ from axiom.apps.credit_memo.schemas import (
 from axiom.apps.credit_memo.tools.policy import load_policy
 from axiom.core.app import Role
 from axiom.core.types import MAX_HUMAN_REVISIONS, ReviewDecision
+from axiom.core.workflow import checkpointed_state
 from axiom.evidence.log import ChainCheck, EvidenceEvent
 from axiom.jobs.store import JobRecord
 from axiom.mcp_clients.client import GatewayClient, MCPToolClient
@@ -207,6 +209,11 @@ class CreditMemoApp:
         checkpointer: BaseCheckpointSaver[Any],
     ) -> MemoState:
         return await resume_workflow(ctx, job_id, review, checkpointer)
+
+    async def snapshot(
+        self, ctx: Any, job_id: str, checkpointer: BaseCheckpointSaver[Any]
+    ) -> Mapping[str, Any] | None:
+        return await checkpointed_state(build_workflow(ctx, checkpointer), job_id)
 
     def paused_for_review(self, state: Mapping[str, Any]) -> bool:
         return paused_for_review(state)  # type: ignore[arg-type]

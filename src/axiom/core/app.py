@@ -87,6 +87,12 @@ class App(Protocol):
     ) -> Mapping[str, Any]:
         """Resume a reviewed job from its checkpoint. Raises ReviewError."""
 
+    async def snapshot(
+        self, ctx: Any, job_id: str, checkpointer: BaseCheckpointSaver[Any]
+    ) -> Mapping[str, Any] | None:
+        """The state at the job's last checkpoint, or None. Used to record evidence for the
+        steps that finished when a segment times out or crashes."""
+
     def paused_for_review(self, state: Mapping[str, Any]) -> bool: ...
 
     def serialize(self, state: Mapping[str, Any], ctx: Any) -> dict[str, Any]:
