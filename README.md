@@ -152,7 +152,7 @@ axiom_agent_platform/
 ├── scripts/            # gate checks and developer tools
 ├── tests/              # unit, contract, and integration tests
 ├── infra/terraform/    # Azure resources
-├── docs/               # plan, status, architecture, ADRs, threat model, model card
+├── docs/               # plan, status, architecture, ADRs, threat model, model card, control mapping
 └── docker-compose.yml  # keyless demo: docker compose up, no .env needed
 ```
 
@@ -344,7 +344,8 @@ Progress on each milestone, with its result, is on the [status page](docs/status
 - [Threat model](docs/threat-model.md): threats, trust boundaries, and controls, mapped to the OWASP LLM and agentic Top 10 lists
 - [Evaluation suite](evals/README.md): the golden set, scoring, the grader and its calibration, fairness pairs, and the adversarial set; app 2's in [evals/model_review](evals/model_review/README.md)
 - [API errors](docs/api-errors.md): every error type and job failure reason
-- Model card and control mapping: added during the build
+- [Model card](docs/model-card.md): intended use, out-of-scope uses, evaluation results, fairness test scope and known failure modes
+- [Control mapping](docs/control-mapping.md): each NIST AI RMF function, and model risk management principles by analogy, mapped to a control, its evidence and its limit
 
 ## 🧪 Data
 
