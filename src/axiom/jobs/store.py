@@ -106,6 +106,11 @@ def review_event(review: ReviewDecision) -> EventDraft:
     )
 
 
+def lost_event(code: str) -> EventDraft:
+    """The evidence for a job failed because no worker is running it any more."""
+    return EventDraft(type="job_failed", actor="worker", payload={"error_code": code})
+
+
 def check_review(
     job: JobRecord, reviewer: str, decision: str, max_revisions: int = MAX_HUMAN_REVISIONS
 ) -> ReviewConflict | None:
@@ -145,6 +150,7 @@ class JobStore(Protocol):
     ) -> None: ...
     async def append_events(self, job_id: str, drafts: list[EventDraft]) -> list[EvidenceEvent]: ...
     async def events(self, job_id: str) -> list[EvidenceEvent]: ...
+    async def fail_stale(self, older_than: timedelta, code: str) -> list[str]: ...
     async def submit_review(
         self,
         job_id: str,
@@ -291,6 +297,29 @@ class InMemoryJobStore:
 
     async def events(self, job_id: str) -> list[EvidenceEvent]:
         return list(self.evidence.get(job_id, []))
+
+    async def fail_stale(self, older_than: timedelta, code: str) -> list[str]:
+        async with self._lock:
+            now = _now()
+            stale = [
+                j.job_id
+                for j in self.jobs.values()
+                if j.status == "running" and j.updated_at <= now - older_than
+            ]
+            for job_id in stale:
+                self.jobs[job_id] = self.jobs[job_id].model_copy(
+                    update={
+                        "status": "failed",
+                        "error_code": code,
+                        "pending_review": None,
+                        "updated_at": now,
+                    }
+                )
+                existing = self.evidence.setdefault(job_id, [])
+                existing.extend(
+                    chain(job_id, [lost_event(code)], existing[-1] if existing else None, now)
+                )
+            return stale
 
     async def submit_review(
         self,
@@ -572,6 +601,22 @@ class PostgresJobStore:
     async def append_events(self, job_id: str, drafts: list[EventDraft]) -> list[EvidenceEvent]:
         async with await self._connect() as conn, conn.transaction():
             return await _append(conn, job_id, drafts)
+
+    async def fail_stale(self, older_than: timedelta, code: str) -> list[str]:
+        """Fail running jobs not updated for `older_than`, each with its evidence event, in
+        one transaction. SKIP LOCKED leaves a job another transaction holds."""
+        async with await self._connect() as conn, conn.transaction():
+            cur = await conn.execute(
+                "UPDATE jobs SET status = 'failed', error_code = %s, pending_review = NULL, "
+                "updated_at = now() WHERE job_id IN (SELECT job_id FROM jobs "
+                "WHERE status = 'running' AND updated_at <= now() - %s "
+                "FOR UPDATE SKIP LOCKED) RETURNING job_id",
+                (code, older_than),
+            )
+            stale = [row[0] for row in await cur.fetchall()]
+            for job_id in stale:
+                await _append(conn, job_id, [lost_event(code)])
+        return sorted(stale)
 
     async def events(self, job_id: str) -> list[EvidenceEvent]:
         async with await self._connect() as conn:

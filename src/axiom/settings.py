@@ -55,8 +55,9 @@ def _cap(value: str) -> int | None:
     return cap
 
 
-def _per_minute(name: str, default: str) -> int | None:
-    """A per-key rate limit: requests a minute of at least 1, or empty to switch it off."""
+def _limit(name: str, default: str) -> int | None:
+    """A limit read from the environment: a whole number of at least 1, the default when
+    unset, or None when set empty (the limit is off)."""
     value = os.environ.get(name, default)
     if not value.strip():
         return None
@@ -90,6 +91,10 @@ class Settings:
     # are submissions and reviews; reads are everything else.
     rate_limit_writes: int | None = None
     rate_limit_reads: int | None = None
+    # Seconds one segment of a job (a run up to review, or a resume) may take before it fails
+    # with job_timeout; a running job older than this plus a grace period is one whose worker
+    # died, and fails with worker_lost (ADR 0018). None switches both off.
+    job_timeout_seconds: float | None = None
 
     def __post_init__(self) -> None:
         # A key under two roles would get whichever role is checked first, so a reviewer key
@@ -124,8 +129,9 @@ class Settings:
             if os.environ.get("AXIOM_RECORDINGS_DIR")
             else None,
             daily_job_cap=_cap(os.environ.get("AXIOM_DAILY_JOB_CAP", "")),
-            rate_limit_writes=_per_minute("AXIOM_RATE_LIMIT_WRITES_PER_MINUTE", "60"),
-            rate_limit_reads=_per_minute("AXIOM_RATE_LIMIT_READS_PER_MINUTE", "600"),
+            rate_limit_writes=_limit("AXIOM_RATE_LIMIT_WRITES_PER_MINUTE", "60"),
+            rate_limit_reads=_limit("AXIOM_RATE_LIMIT_READS_PER_MINUTE", "600"),
+            job_timeout_seconds=_limit("AXIOM_JOB_TIMEOUT_SECONDS", "900"),
         )
 
     @property

@@ -15,8 +15,10 @@ import contextlib
 import hashlib
 import json
 import logging
-from collections.abc import Mapping
-from typing import Any
+import time
+from collections.abc import Awaitable, Mapping
+from datetime import timedelta
+from typing import Any, TypeVar
 
 from axiom.core.app import App
 from axiom.core.registry import enabled_apps, get_app
@@ -51,6 +53,43 @@ def build_context(settings: Settings, app_id: str | None = None) -> Any:
 
 
 WORKER = "worker"
+# A running job older than the time limit plus this is one no worker is running any more.
+LOST_GRACE = timedelta(minutes=2)
+REAP_EVERY_SECONDS = 60.0
+
+T = TypeVar("T")
+
+
+class JobTimeout(Exception):
+    """A segment of a job ran past AXIOM_JOB_TIMEOUT_SECONDS."""
+
+
+async def within_limit(settings: Settings, work: Awaitable[T]) -> T:
+    """Run one segment of a job under the time limit, if there is one."""
+    if settings.job_timeout_seconds is None:
+        return await work
+    try:
+        return await asyncio.wait_for(work, settings.job_timeout_seconds)
+    except TimeoutError:
+        raise JobTimeout from None
+
+
+def stale_after(settings: Settings) -> timedelta | None:
+    if settings.job_timeout_seconds is None:
+        return None
+    return timedelta(seconds=settings.job_timeout_seconds) + LOST_GRACE
+
+
+async def reap_lost_jobs(store: JobStore, settings: Settings) -> list[str]:
+    """Fail jobs left running by a worker that died. A live worker stops a segment at the
+    time limit, so a job still running after the limit and a grace period has no worker."""
+    older_than = stale_after(settings)
+    if older_than is None:
+        return []
+    lost = await store.fail_stale(older_than, "worker_lost")
+    for job_id in lost:
+        log.warning("job %s had no worker; failed as worker_lost", job_id)
+    return lost
 
 
 def _sha256(value: Any) -> str:
@@ -138,8 +177,16 @@ async def process_job(store: JobStore, ctx: Any, settings: Settings, job: JobRec
         except UnknownInput:
             await _fail(store, job.job_id, None, "invalid_package")
             return
-        async with store.checkpointer() as saver:
-            state = await app.run(ctx, job.job_id, inp, saver)
+
+        async def run() -> Any:
+            async with store.checkpointer() as saver:
+                return await app.run(ctx, job.job_id, inp, saver)
+
+        try:
+            state = await within_limit(settings, run())
+        except JobTimeout:
+            await _timed_out(store, job.job_id, job.result, settings)
+            return
         result = app.serialize(state, ctx)
         result["trace_id"] = trace_id
         await store.append_events(job.job_id, run_events(result, app=app))
@@ -168,11 +215,18 @@ async def resume_job(store: JobStore, ctx: Any, settings: Settings, job: JobReco
                 )
             ],
         )
-        try:
+
+        async def resume() -> Any:
             async with store.checkpointer() as saver:
-                state = await app.resume(ctx, job.job_id, review, saver)
+                return await app.resume(ctx, job.job_id, review, saver)
+
+        try:
+            state = await within_limit(settings, resume())
         except ReviewError:
             await _fail(store, job.job_id, before, "review_not_applied")
+            return
+        except JobTimeout:
+            await _timed_out(store, job.job_id, job.result, settings)
             return
         result = app.serialize(state, ctx)
         result["trace_id"] = before.get("trace_id")
@@ -218,11 +272,29 @@ async def _settle(
     return status
 
 
-async def _fail(store: JobStore, job_id: str, result: dict[str, Any] | None, code: str) -> None:
+async def _fail(
+    store: JobStore,
+    job_id: str,
+    result: dict[str, Any] | None,
+    code: str,
+    details: dict[str, Any] | None = None,
+) -> None:
+    payload = {"error_code": code, **(details or {})}
     await store.append_events(
-        job_id, [EventDraft(type="job_failed", actor=WORKER, payload={"error_code": code})]
+        job_id, [EventDraft(type="job_failed", actor=WORKER, payload=payload)]
     )
     await store.finish(job_id, "failed", result, code)
+
+
+async def _timed_out(
+    store: JobStore, job_id: str, result: dict[str, Any] | None, settings: Settings
+) -> None:
+    """The segment's model calls are not in the evidence log, because a run writes its events
+    when it ends; its trace still has them. The job keeps what it had before the segment."""
+    log.warning("job %s ran past %ss", job_id, settings.job_timeout_seconds)
+    await _fail(
+        store, job_id, result, "job_timeout", {"timeout_seconds": settings.job_timeout_seconds}
+    )
 
 
 async def run_once(store: JobStore, ctx: Any, settings: Settings) -> bool:
@@ -249,7 +321,14 @@ async def run_worker(
     store: JobStore, settings: Settings, stop: asyncio.Event, poll_seconds: float = 0.5
 ) -> None:
     ctx = {app_id: app.build_context(settings) for app_id, app in enabled_apps().items()}
+    next_reap = 0.0
     while not stop.is_set():
+        if time.monotonic() >= next_reap:
+            try:
+                await reap_lost_jobs(store, settings)
+            except Exception:
+                log.exception("could not check for lost jobs")
+            next_reap = time.monotonic() + REAP_EVERY_SECONDS
         if not await run_once(store, ctx, settings):
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), timeout=poll_seconds)

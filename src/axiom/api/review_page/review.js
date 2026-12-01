@@ -80,6 +80,8 @@ const ERROR_TEXT = {
     "The draft still failed a safety check after one automatic correction, so it was not sent for review. An auditor can see which check.",
   no_permitted_model: "Personal data could not be masked, and no model is allowed to see it unmasked here.",
   invalid_package: "The package could not be read, or loan terms are missing.",
+  job_timeout: "The work took longer than this environment allows, so it was stopped. Request the memo again.",
+  worker_lost: "The service working on this job stopped before it finished. Request the memo again.",
 };
 const STEP_LABEL = {
   intake: "reading the documents",

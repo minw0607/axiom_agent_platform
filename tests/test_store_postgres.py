@@ -263,3 +263,22 @@ def test_jobs_from_before_the_app_column_become_credit_memo_jobs() -> None:
     finally:
         with psycopg.connect(BASE_URL, autocommit=True) as conn:
             conn.execute(f"DROP SCHEMA {schema} CASCADE")
+
+
+def test_a_lost_running_job_fails_with_its_evidence(store: PostgresJobStore) -> None:
+    from datetime import timedelta
+
+    lost = asyncio.run(store.submit("rm-a", "k-lost", "h", "pkg-01"))
+    queued = asyncio.run(store.submit("rm-a", "k-queued", "h", "pkg-02"))
+    assert lost.job is not None and queued.job is not None
+    claimed = asyncio.run(store.claim_next())
+    assert claimed is not None and claimed.job_id == lost.job.job_id
+    assert asyncio.run(store.fail_stale(timedelta(hours=1), "worker_lost")) == []
+    assert asyncio.run(store.fail_stale(timedelta(0), "worker_lost")) == [lost.job.job_id]
+    job = asyncio.run(store.get(lost.job.job_id))
+    assert job is not None and job.status == "failed" and job.error_code == "worker_lost"
+    events = asyncio.run(store.events(lost.job.job_id))
+    assert events[-1].type == "job_failed" and events[-1].payload == {"error_code": "worker_lost"}
+    assert verify_chain(events).verified
+    still = asyncio.run(store.get(queued.job.job_id))
+    assert still is not None and still.status == "queued"
