@@ -27,6 +27,8 @@ def _keys(name: str) -> dict[str, str]:
         principal, sep, key = item.partition(":")
         if not sep or not principal or not key:
             raise ValueError(f"{name} entries must look like 'name:key'")
+        if key in out:
+            raise ValueError(f"{name}: a key is listed twice")
         out[key] = principal
     return out
 
@@ -73,6 +75,16 @@ class Settings:
     recordings_override: Path | None = None
     # New jobs allowed per UTC day across all submitters (the public demo); None means no cap.
     daily_job_cap: int | None = None
+
+    def __post_init__(self) -> None:
+        # A key under two roles would get whichever role is checked first, so a reviewer key
+        # pasted into the submitter list would quietly change who someone is. Refuse to start.
+        roles = (self.submitter_keys, self.reviewer_keys, self.auditor_keys)
+        seen: set[str] = set()
+        for keys in roles:
+            if seen & keys.keys():
+                raise ValueError("An API key is listed under more than one role")
+            seen |= keys.keys()
 
     @classmethod
     def from_env(cls) -> Settings:

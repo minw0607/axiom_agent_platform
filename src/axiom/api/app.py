@@ -17,6 +17,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from axiom import __version__
 from axiom.api.auth import Principal, require
@@ -71,6 +72,51 @@ def reject_unknown_query(request: Request) -> None:
         )
 
 
+def _too_large(path: str) -> Response:
+    return problem_response(
+        413,
+        "payload-too-large",
+        "The request body is too large",
+        f"The limit is {MAX_BODY_BYTES} bytes.",
+        path,
+    )
+
+
+class ChunkedBodyLimit:
+    """The size limit for a body sent without Content-Length (chunked transfer encoding).
+
+    The http middleware below refuses an oversized Content-Length before reading anything.
+    A chunked body has none, so this reads it up to the limit, refuses it past the limit,
+    and otherwise hands the buffered body on unchanged."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or any(k == b"content-length" for k, _ in scope["headers"]):
+            await self.app(scope, receive, send)
+            return
+        messages: list[Message] = []
+        size = 0
+        while True:
+            message = await receive()
+            messages.append(message)
+            if message["type"] != "http.request":
+                break
+            size += len(message.get("body", b""))
+            if size > MAX_BODY_BYTES:
+                await _too_large(scope["path"])(scope, receive, send)
+                return
+            if not message.get("more_body", False):
+                break
+        replay = iter(messages)
+
+        async def buffered() -> Message:
+            return next(replay, None) or await receive()
+
+        await self.app(scope, buffered, send)
+
+
 def create_app(settings: Settings | None = None, store: JobStore | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     if store is None:
@@ -108,17 +154,13 @@ def create_app(settings: Settings | None = None, store: JobStore | None = None) 
     ) -> Response:
         length = request.headers.get("content-length")
         if length is not None and (not length.isdigit() or int(length) > MAX_BODY_BYTES):
-            return problem_response(
-                413,
-                "payload-too-large",
-                "The request body is too large",
-                f"The limit is {MAX_BODY_BYTES} bytes.",
-                request.url.path,
-            )
+            return _too_large(request.url.path)
         response = await call_next(request)
         if request.url.path.startswith("/review"):
             response.headers.update(REVIEW_PAGE_HEADERS)
         return response
+
+    app.add_middleware(ChunkedBodyLimit)
 
     @app.get("/", include_in_schema=False)
     async def home() -> RedirectResponse:

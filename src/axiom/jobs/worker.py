@@ -240,7 +240,8 @@ async def run_once(store: JobStore, ctx: Any, settings: Settings) -> bool:
             await process_job(store, ctx, settings, job)
     except Exception:
         log.exception("job %s failed unexpectedly", job.job_id)
-        await _fail(store, job.job_id, None, "internal_error")
+        # Keep what the job already had, such as the draft a reviewer read before resuming.
+        await _fail(store, job.job_id, job.result, "internal_error")
     return True
 
 
