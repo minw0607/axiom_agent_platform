@@ -29,6 +29,7 @@ from axiom.api.jobs import (
 )
 from axiom.api.ratelimit import RateLimits
 from axiom.api.schemas import AppOut, Health, Me, Readiness
+from axiom.api.webhooks import webhook_routes
 from axiom.core.registry import enabled_apps
 from axiom.jobs.store import InMemoryJobStore, JobStore, PostgresJobStore
 from axiom.jobs.worker import run_worker
@@ -224,7 +225,11 @@ def create_app(settings: Settings | None = None, store: JobStore | None = None) 
             if ids:
                 body = spec["components"]["schemas"][a.request_model.__name__]
                 body["properties"]["package_id"]["enum"] = ids
-        # The dashboard's app_id takes only an enabled app.
+        # The dashboard's and a webhook's app_id take only an enabled app.
+        hook = spec["components"]["schemas"]["WebhookRequest"]["properties"]["app_id"]
+        for variant in hook.get("anyOf", [hook]):
+            if variant.get("type") == "string":
+                variant["enum"] = list(apps)
         for param in spec["paths"]["/v1/dashboard"]["get"].get("parameters", []):
             if param["name"] == "app_id":
                 for variant in param["schema"].get("anyOf", [param["schema"]]):
@@ -272,6 +277,8 @@ def create_app(settings: Settings | None = None, store: JobStore | None = None) 
         return await build_dashboard(
             store, principal, seal_key=settings.evidence_seal_key, app_id=app_id
         )
+
+    app.include_router(webhook_routes(settings, store))
 
     for a in apps.values():
         # Each app's routes, then its route from before ADR 0016, then its other routes.

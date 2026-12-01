@@ -81,7 +81,7 @@ flowchart LR
 | **B2** | Platform → model provider | Untrusted output; sensitive data leaving the platform |
 | **B3** | Platform → MCP services | Tool authentication, scope, poisoned results |
 | **B4** | Worker → Postgres | Integrity of state and the evidence log |
-| **B5** | Platform → webhook targets (phase 4) | Server-side request forgery |
+| **B5** | Platform → webhook targets (built Dec 1, ADR 0020) | Server-side request forgery |
 | **B6** | CI and supply chain → running system | Compromised dependencies, images or config |
 
 ## 5. Threat register
@@ -267,9 +267,18 @@ The MVP has no long-term memory. Graph state is job-scoped and checkpointed per 
 
 ### T-15 · Server-side request forgery through webhooks
 A client registers a webhook pointing at an internal address (cloud metadata, Postgres, MCP services) and uses the platform to reach it.
-**Maps to:** ASI02, API security · **Rating:** — · **Deferred** (phase 4)
+**Maps to:** ASI02, API security · **Rating:** M × H · **P2** (webhooks built Dec 1, [ADR 0020](adr/0020-webhooks.md))
 
-Webhooks are not in the MVP. When added: HTTPS allow-list, block private, loopback and link-local addresses after DNS resolution, no redirects, HMAC-signed payloads, retries with backoff.
+| Control | Status |
+|---|---|
+| HTTPS only, no credentials in the URL, and an operator's host allow-list; webhooks off when it is empty | **Built** Dec 1 |
+| Every resolved address checked as public before each send; one private answer refuses the host | **Built** Dec 1: loopback, private, link-local (cloud metadata), carrier-grade NAT, multicast, reserved, IPv4-mapped IPv6 |
+| The connection pinned to a checked address, host name kept for TLS; no redirects; no environment proxy; 5 s timeout | **Built** Dec 1 |
+| HMAC-signed payloads with a timestamp; secrets derived from a server key, not stored | **Built** Dec 1 |
+| Retries with backoff, then the delivery fails; only a status code or short reason kept | **Built** Dec 1 |
+| Payloads carry no job content: the client fetches the job with its own key | **Built** Dec 1 |
+
+**Residual risk:** an allowed host that is itself compromised receives job IDs and statuses; the allow-list is the operator's to keep short.
 
 ### T-16 · Rogue or drifting behavior after a model or prompt change
 A model version change or prompt edit silently changes behavior: more decision language, weaker refusals, different recommendations for identical financials.

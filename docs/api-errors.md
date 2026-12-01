@@ -7,10 +7,13 @@ Errors use RFC 9457 problem details (`application/problem+json`). The `type` fie
 | 400 | <a id="idempotency-key-required"></a>`idempotency-key-required` | `POST /v1/memos` and `POST /v1/memos/{id}/review` need an `Idempotency-Key` header of at most 128 characters. |
 | 401 | <a id="unauthorized"></a>`unauthorized` | The `X-API-Key` header is missing or not a valid key. |
 | 403 | <a id="forbidden"></a>`forbidden` | The key is valid, but its role cannot perform this action. Only submitter keys can submit. |
+| 403 | <a id="webhooks-not-enabled"></a>`webhooks-not-enabled` | `POST /v1/webhooks`: this environment allows no webhook hosts (`AXIOM_WEBHOOK_HOSTS` is empty) or has no server key. Poll the job instead ([ADR 0020](adr/0020-webhooks.md)). |
+| 403 | <a id="webhook-url-not-allowed"></a>`webhook-url-not-allowed` | `POST /v1/webhooks`: the platform will not call this URL; its host is not on this environment's allow-list. |
 | 404 | <a id="not-found"></a>`not-found` | No such job, or the job belongs to another submitter. The two cases look the same on purpose. |
 | 404 | <a id="source-not-found"></a>`source-not-found` | `GET /v1/memos/{id}/source`: the document or locator is not part of this job's package or the passages it retrieved. |
 | 404 | <a id="policy-clause-not-found"></a>`policy-clause-not-found` | `GET /v1/policy/{ref}`: no such clause or section in the credit policy. References outside it, such as regulations, are cited by the passages a finding lists. |
 | 405 | <a id="method-not-allowed"></a>`method-not-allowed` | The path does not accept this HTTP method. The `Allow` header lists the methods it does accept. |
+| 409 | <a id="webhook-limit"></a>`webhook-limit` | `POST /v1/webhooks`: this key already has five webhooks. Delete one first. |
 | 413 | <a id="payload-too-large"></a>`payload-too-large` | The request body is over 64 KiB. |
 | 422 | <a id="invalid-request"></a>`invalid-request` | The request does not match the OpenAPI schema: the body, a path or query parameter, or a query parameter the operation does not accept (so a misspelled `?stauts=` is an error, not ignored). The `errors` field lists each problem. |
 | 422 | <a id="unknown-package"></a>`unknown-package` | The `package_id` is well formed but not in the synthetic catalog. |

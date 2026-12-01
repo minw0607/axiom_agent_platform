@@ -282,6 +282,12 @@ curl -i -X POST http://localhost:8000/v1/memos/<job_id>/review -H "X-API-Key: <r
 curl -i -X POST http://localhost:8000/v1/apps/model_review/jobs -H "X-API-Key: <submitter key>" -H "Idempotency-Key: $(uuidgen)" -H "content-type: application/json" -d '{"package_id": "mdl-04"}'
 ```
 
+**Be told instead of polling** (off in the demo; an operator lists allowed hosts in `AXIOM_WEBHOOK_HOSTS`). `POST /v1/webhooks` with an https URL on an allowed host returns a secret once; each time one of your jobs reaches `awaiting_review`, `approved`, `rejected` or `failed`, the worker POSTs its ID and status, signed in the `Axiom-Signature` header, and never its content ([ADR 0020](docs/adr/0020-webhooks.md)):
+
+```bash
+curl -i -X POST http://localhost:8000/v1/webhooks -H "X-API-Key: <any role key>" -H "content-type: application/json" -d '{"url": "https://hooks.example.com/axiom", "events": ["awaiting_review"]}'
+```
+
 **Read the evidence bundle** (auditor key, `AUDITOR_API_KEYS=audit-demo:<random key>`). It lists every model call, including rejected attempts, and every job event with its hash, and reports whether the chain verifies:
 
 ```bash
@@ -323,7 +329,7 @@ The model names stay in your `.env`. The repository, the API's responses and the
 | 1 · Foundations | 1–2 | Scaffold, threat model, Regulus and GKN as MCP services |
 | 2 · Flagship MVP | 3–7 | API, agents, human review, guardrails, eval baseline, keyless demo |
 | 3 · Ship and publish | 8–10 | CI release gates, Azure deployment, documentation |
-| 4 · Extend | from Jan 11 | A platform core that hosts more agentic apps, with the credit memo as the first ([ADR 0015](docs/adr/0015-platform-core-and-apps.md)); started early: the core and app 2, model documentation review, built, evaluated live and recorded for the demo (Nov 18–20), and on the review page (Dec 1); next, canary and shadow routing, Helm, webhooks, long-term memory |
+| 4 · Extend | from Jan 11 | A platform core that hosts more agentic apps, with the credit memo as the first ([ADR 0015](docs/adr/0015-platform-core-and-apps.md)); started early: the core and app 2, model documentation review, built, evaluated live and recorded for the demo (Nov 18–20), and on the review page (Dec 1); next, canary and shadow routing, Helm, long-term memory; webhooks built (Dec 1) |
 
 Progress on each milestone, with its result, is on the [status page](docs/status.md).
 

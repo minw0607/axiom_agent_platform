@@ -28,6 +28,7 @@ from axiom.jobs.store import JobRecord, JobStatus, JobStore, PostgresJobStore
 from axiom.router.budget import token_budget
 from axiom.settings import Settings
 from axiom.telemetry.setup import setup_telemetry, shutdown_telemetry, tracer
+from axiom.webhooks.delivery import deliver_due
 
 log = logging.getLogger("axiom.worker")
 
@@ -58,6 +59,7 @@ WORKER = "worker"
 # A running job older than the time limit plus this is one no worker is running any more.
 LOST_GRACE = timedelta(minutes=2)
 REAP_EVERY_SECONDS = 60.0
+WEBHOOKS_EVERY_SECONDS = 2.0
 
 T = TypeVar("T")
 
@@ -370,7 +372,7 @@ async def run_worker(
     store: JobStore, settings: Settings, stop: asyncio.Event, poll_seconds: float = 0.5
 ) -> None:
     ctx = {app_id: app.build_context(settings) for app_id, app in enabled_apps().items()}
-    next_reap = 0.0
+    next_reap = next_send = 0.0
     while not stop.is_set():
         if time.monotonic() >= next_reap:
             try:
@@ -378,6 +380,12 @@ async def run_worker(
             except Exception:
                 log.exception("could not check for lost jobs")
             next_reap = time.monotonic() + REAP_EVERY_SECONDS
+        if time.monotonic() >= next_send:
+            try:
+                await deliver_due(store, settings)
+            except Exception:
+                log.exception("could not send webhook deliveries")
+            next_send = time.monotonic() + WEBHOOKS_EVERY_SECONDS
         if not await run_once(store, ctx, settings):
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), timeout=poll_seconds)

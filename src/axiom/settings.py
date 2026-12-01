@@ -101,6 +101,8 @@ class Settings:
     # Seals each evidence event with an HMAC (ADR 0019). Held by the API and the worker,
     # never by the database. None leaves seals not_evaluated.
     evidence_seal_key: str | None = None
+    # Hosts a webhook may point at (ADR 0020), lower case. Empty: webhooks are off.
+    webhook_hosts: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         # A key under two roles would get whichever role is checked first, so a reviewer key
@@ -140,6 +142,11 @@ class Settings:
             job_timeout_seconds=_limit("AXIOM_JOB_TIMEOUT_SECONDS", "900"),
             job_token_cap=_limit("AXIOM_JOB_TOKEN_CAP", "150000"),
             evidence_seal_key=os.environ.get("EVIDENCE_SEAL_KEY") or None,
+            webhook_hosts=frozenset(
+                h.strip().lower().rstrip(".")
+                for h in os.environ.get("AXIOM_WEBHOOK_HOSTS", "").split(",")
+                if h.strip()
+            ),
         )
 
     @property

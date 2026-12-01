@@ -203,3 +203,8 @@ Lesson: a validator that checks each answer is not the same as one that checks t
 - **Evidence for a segment that stops early.** A timed-out or crashed segment used to leave only `job_failed`, because a run writes its events when it ends. The worker now reads the last checkpoint and records the steps that finished. The first test hung on the second model call and recorded nothing: intake makes five calls, one per document, so no step had finished. Counting calls per step first would have saved a round.
 - **Docker Hub refused this environment's anonymous pulls** (429), so the Gate 1 and Gate 2 stack checks could not run here; CI runs them.
 
+**Webhooks (Dec 1, phase 4).** Delegated: the routes, the outbox, the delivery loop and the SSRF controls the threat model listed for T-15 ([ADR 0020](adr/0020-webhooks.md)).
+- **Checks at registration are not enough.** A name that was public when registered can later resolve inside. Every send resolves again, refuses the host if any answer is not public, and connects to the address it checked, so the answer cannot change between the check and the connection.
+- **Secrets are derived, not stored**, from the key the evidence seals use, with domain separation, so a database dump cannot forge a notification.
+- **Schemathesis decided the status codes.** A schema-valid URL the environment will not call was first a 422; the contract test called that rejecting valid data. A refusal by policy is now 403, a full quota 409, and shape rules (https, no credentials, unique events, known apps) moved into the schema, where breaking them is a genuine 422.
+

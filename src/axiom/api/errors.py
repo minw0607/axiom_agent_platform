@@ -35,11 +35,12 @@ class ProblemDetail(BaseModel):
 
 
 PROBLEM_MEANINGS = {
-    400: "An Idempotency-Key header is missing or too long",
+    400: "The body is not valid JSON, or an Idempotency-Key header is missing or too long",
     401: "The X-API-Key header is missing or not a valid key",
-    403: "The key's role cannot perform this action",
+    403: "The key's role cannot perform this action, or this environment refuses it",
     404: "Not found (another submitter's job looks the same as a missing one)",
-    409: "The memo is not in a state that allows this decision",
+    409: "The request conflicts with the current state: a job not awaiting review, a "
+    "revision limit, or a webhook limit",
     413: "The request body is over 64 KiB",
     422: "The request is invalid",
     429: "Too many requests for this key, or today's job limit is reached",

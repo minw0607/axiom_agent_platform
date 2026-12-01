@@ -12,7 +12,7 @@ What this platform does for each NIST AI RMF function, where the evidence for it
 
 | Control | Evidence | Limit |
 |---|---|---|
-| Recorded decisions: 18 ADRs, each with the options considered and the consequences | [docs/adr](adr/README.md) | Written by one author; no independent review board |
+| Recorded decisions: 19 ADRs, each with the options considered and the consequences | [docs/adr](adr/README.md) | Written by one author; no independent review board |
 | Separation of duties: role keys, and the API refuses a review from the job's submitter; a key listed under two roles stops the API from starting | `tests/test_review.py`, `tests/test_hardening.py`; the evidence bundle names submitter and reviewer | Keys are shared secrets, not a corporate identity provider |
 | Configuration over code: routing, thresholds, guardrail switches, apps and gateway rules in `config/` | [config](../config/README.md); CI fails when a switched-off guardrail weakens the attack gate | No approval workflow for config changes beyond code review |
 | Release gates enforced in CI on every push; live gates when prompts, agents, the workflow or routing change | [.github/workflows](../.github/workflows), `config/eval_gates.yaml` | Merges are not blocked until branch protection is on, and live gates need model keys as repository secrets; both pending |
@@ -47,6 +47,7 @@ What this platform does for each NIST AI RMF function, where the evidence for it
 | Least-privilege tools: each workflow step has its own gateway token and may call only its own tools; every call is logged | [ADR 0014](adr/0014-tool-gateway.md), Gate 1 and Gate 2 checks | Per-step, not per-call, authorization |
 | Consumption limits: per-key rate limits, a time limit per job segment, a token cap per job, recovery of jobs whose worker died | [ADR 0018](adr/0018-consumption-limits.md), `tests/test_rate_limits.py`, `tests/test_job_limits.py`, `tests/test_token_cap.py` | Rate limits are per API process |
 | Evidence that survives scrutiny: append-only, hash-chained, sealed with an HMAC under a key the database never holds, and checked for completeness against the job's status | [ADR 0019](adr/0019-sealed-evidence.md), `tests/test_evidence_seal.py` | Rolling back a chain and its job's status together needs chain heads anchored outside the database; not built |
+| Webhooks that cannot be turned against the network: an operator's host allow-list, every resolved address checked as public before each send, the connection pinned to it, signed payloads with no job content | [ADR 0020](adr/0020-webhooks.md), `tests/test_webhooks.py` | Off in the demo; an allowed host that is compromised still receives job IDs and statuses |
 | Personal data masked before any model; unmasked data only to a local model, otherwise the job stops | `src/axiom/guardrails/pii.py`, routing `sensitivity` rules | Presidio patterns: a surname alone is missed |
 
 ## Model risk management principles, applied by analogy

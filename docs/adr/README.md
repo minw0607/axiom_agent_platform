@@ -23,3 +23,4 @@ Each ADR records one decision, the options considered, and the trade-offs. Files
 | [0017](0017-model-review-live-thresholds.md) | Live thresholds for model documentation review | Keep the scripted ceiling, excuse the known misses, gate a little below the live run | Phase 4 | Accepted |
 | [0018](0018-consumption-limits.md) | Consumption limits: per-key rate limits and a job time limit | A proxy or API management, a shared limiter, in-process buckets; requeue or fail lost jobs | Phase 4 | Accepted |
 | [0019](0019-sealed-evidence.md) | Sealed evidence chains and a completeness check | Hash chain only, a separate database role, HMAC seals, signatures, external anchoring | Phase 4 | Accepted |
+| [0020](0020-webhooks.md) | Webhooks | Send from the API or an outbox; stored or derived secrets; registration-only or send-time address checks | Phase 4 | Accepted |

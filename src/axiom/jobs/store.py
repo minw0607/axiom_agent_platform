@@ -27,6 +27,13 @@ from pydantic import BaseModel
 from axiom.core.types import MAX_HUMAN_REVISIONS, ReviewDecision
 from axiom.evidence.log import EventDraft, EvidenceEvent, chain
 from axiom.memory.checkpoint import postgres_checkpointer, serializer
+from axiom.webhooks.models import (
+    NOTIFY_STATUSES,
+    Delivery,
+    Webhook,
+    hears,
+    new_delivery_id,
+)
 
 JobStatus = Literal[
     "queued",
@@ -152,6 +159,23 @@ class JobStore(Protocol):
     async def append_events(self, job_id: str, drafts: list[EventDraft]) -> list[EvidenceEvent]: ...
     async def events(self, job_id: str) -> list[EvidenceEvent]: ...
     async def fail_stale(self, older_than: timedelta, code: str) -> list[str]: ...
+    # Webhooks (ADR 0020). A status change in NOTIFY_STATUSES queues a delivery for each
+    # webhook that hears it, in the same step as the change.
+    async def create_webhook(self, webhook: Webhook) -> None: ...
+    async def list_webhooks(self, owner: str, role: str) -> list[Webhook]: ...
+    async def delete_webhook(self, owner: str, role: str, webhook_id: str) -> bool: ...
+    async def list_deliveries(self, webhook_id: str, limit: int) -> list[Delivery]: ...
+    async def due_deliveries(
+        self, limit: int, lease: timedelta
+    ) -> list[tuple[Delivery, Webhook]]: ...
+    async def record_delivery(
+        self,
+        delivery_id: str,
+        delivered: bool,
+        status_code: int | None,
+        error: str | None,
+        next_attempt_at: datetime | None,
+    ) -> None: ...
     async def submit_review(
         self,
         job_id: str,
@@ -191,6 +215,8 @@ def _utc_midnight(moment: datetime) -> datetime:
 class InMemoryJobStore:
     def __init__(self, seal_key: str | None = None) -> None:
         self.seal_key = seal_key
+        self.webhooks: dict[str, Webhook] = {}
+        self.deliveries: dict[str, Delivery] = {}
         self.jobs: dict[str, JobRecord] = {}
         self.keys: dict[tuple[str, str], tuple[str, str, datetime]] = {}
         self.evidence: dict[str, list[EvidenceEvent]] = {}
@@ -290,6 +316,91 @@ class InMemoryJobStore:
                     "updated_at": _now(),
                 }
             )
+            self._enqueue(self.jobs[job_id])
+
+    def _enqueue(self, job: JobRecord) -> None:
+        if job.status not in NOTIFY_STATUSES:
+            return
+        now = _now()
+        for w in self.webhooks.values():
+            if hears(w, job.submitter, job.app_id, job.status):
+                d = Delivery(
+                    delivery_id=new_delivery_id(),
+                    webhook_id=w.webhook_id,
+                    job_id=job.job_id,
+                    app_id=job.app_id,
+                    status=job.status,
+                    next_attempt_at=now,
+                    created_at=now,
+                    updated_at=now,
+                )
+                self.deliveries[d.delivery_id] = d
+
+    async def create_webhook(self, webhook: Webhook) -> None:
+        async with self._lock:
+            self.webhooks[webhook.webhook_id] = webhook
+
+    async def list_webhooks(self, owner: str, role: str) -> list[Webhook]:
+        mine = [w for w in self.webhooks.values() if w.owner == owner and w.role == role]
+        return sorted(mine, key=lambda w: w.created_at)
+
+    async def delete_webhook(self, owner: str, role: str, webhook_id: str) -> bool:
+        async with self._lock:
+            w = self.webhooks.get(webhook_id)
+            if w is None or w.owner != owner or w.role != role:
+                return False
+            del self.webhooks[webhook_id]
+            for d in [d for d in self.deliveries.values() if d.webhook_id == webhook_id]:
+                del self.deliveries[d.delivery_id]
+            return True
+
+    async def list_deliveries(self, webhook_id: str, limit: int) -> list[Delivery]:
+        mine = [d for d in self.deliveries.values() if d.webhook_id == webhook_id]
+        return sorted(mine, key=lambda d: d.created_at, reverse=True)[:limit]
+
+    async def due_deliveries(self, limit: int, lease: timedelta) -> list[tuple[Delivery, Webhook]]:
+        async with self._lock:
+            now = _now()
+            due = sorted(
+                (
+                    d
+                    for d in self.deliveries.values()
+                    if d.state == "pending" and d.next_attempt_at and d.next_attempt_at <= now
+                ),
+                key=lambda d: d.next_attempt_at or now,
+            )[:limit]
+            out = []
+            for d in due:
+                # Leased: another sender skips it until the lease ends or it is recorded.
+                self.deliveries[d.delivery_id] = d.model_copy(
+                    update={"next_attempt_at": now + lease}
+                )
+                out.append((d, self.webhooks[d.webhook_id]))
+            return out
+
+    async def record_delivery(
+        self,
+        delivery_id: str,
+        delivered: bool,
+        status_code: int | None,
+        error: str | None,
+        next_attempt_at: datetime | None,
+    ) -> None:
+        async with self._lock:
+            d = self.deliveries.get(delivery_id)
+            if d is None:
+                return
+            state = "delivered" if delivered else "pending" if next_attempt_at else "failed"
+            self.deliveries[delivery_id] = d.model_copy(
+                update={
+                    "state": state,
+                    "attempts": d.attempts + 1,
+                    "next_attempt_at": None if delivered else next_attempt_at,
+                    "last_status_code": status_code,
+                    "last_error": error,
+                    "updated_at": _now(),
+                }
+            )
 
     async def append_events(self, job_id: str, drafts: list[EventDraft]) -> list[EvidenceEvent]:
         async with self._lock:
@@ -318,6 +429,7 @@ class InMemoryJobStore:
                         "updated_at": now,
                     }
                 )
+                self._enqueue(self.jobs[job_id])
                 existing = self.evidence.setdefault(job_id, [])
                 existing.extend(
                     chain(
@@ -428,6 +540,32 @@ CREATE TABLE IF NOT EXISTS evidence_events (
 );
 -- An HMAC of hash under a key the database never holds (ADR 0019); NULL for older events.
 ALTER TABLE evidence_events ADD COLUMN IF NOT EXISTS seal TEXT;
+-- Webhooks (ADR 0020): no secrets here; each is derived from a server key when needed.
+CREATE TABLE IF NOT EXISTS webhooks (
+    webhook_id  TEXT PRIMARY KEY,
+    owner       TEXT NOT NULL,
+    role        TEXT NOT NULL,
+    url         TEXT NOT NULL,
+    events      TEXT[] NOT NULL,
+    app_id      TEXT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+    delivery_id      TEXT PRIMARY KEY,
+    webhook_id       TEXT NOT NULL REFERENCES webhooks (webhook_id) ON DELETE CASCADE,
+    job_id           TEXT NOT NULL,
+    app_id           TEXT NOT NULL,
+    status           TEXT NOT NULL,
+    state            TEXT NOT NULL DEFAULT 'pending',
+    attempts         INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at  TIMESTAMPTZ,
+    last_status_code INTEGER,
+    last_error       TEXT,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS webhook_deliveries_due
+    ON webhook_deliveries (next_attempt_at) WHERE state = 'pending';
 CREATE OR REPLACE FUNCTION evidence_events_append_only() RETURNS trigger AS $$
 BEGIN
     RAISE EXCEPTION 'evidence_events is append-only';
@@ -491,6 +629,37 @@ def _record(row: tuple[Any, ...]) -> JobRecord:
 
 def _review_row(row: tuple[Any, ...]) -> ReviewDecision:
     return ReviewDecision(round=row[0], reviewer=row[1], decision=row[2], comments=row[3])
+
+
+_WEBHOOK_COLUMNS = "webhook_id, owner, role, url, events, app_id, created_at"
+_DELIVERY_COLUMNS = (
+    "delivery_id, webhook_id, job_id, app_id, status, state, attempts, next_attempt_at, "
+    "last_status_code, last_error, created_at, updated_at"
+)
+
+
+def _webhook(row: tuple[Any, ...]) -> Webhook:
+    return Webhook(**dict(zip(_WEBHOOK_COLUMNS.split(", "), row, strict=True)))
+
+
+def _delivery(row: tuple[Any, ...]) -> Delivery:
+    return Delivery(**dict(zip(_DELIVERY_COLUMNS.split(", "), row, strict=True)))
+
+
+async def _enqueue(conn: Any, job_id: str) -> None:
+    """Queue a delivery for each webhook that hears this job's current status, inside the
+    caller's transaction: the notification exists exactly when the change does."""
+    await conn.execute(
+        "INSERT INTO webhook_deliveries "
+        "(delivery_id, webhook_id, job_id, app_id, status, next_attempt_at) "
+        "SELECT 'dlv_' || md5(random()::text || clock_timestamp()::text || w.webhook_id), "
+        "w.webhook_id, j.job_id, j.app_id, j.status, now() "
+        "FROM jobs j JOIN webhooks w ON j.status = ANY(w.events) "
+        "AND (w.app_id IS NULL OR w.app_id = j.app_id) "
+        "AND (w.role <> 'submitter' OR w.owner = j.submitter) "
+        "WHERE j.job_id = %s AND j.status = ANY(%s)",
+        (job_id, list(NOTIFY_STATUSES)),
+    )
 
 
 class PostgresJobStore:
@@ -619,13 +788,13 @@ class PostgresJobStore:
     async def finish(
         self, job_id: str, status: JobStatus, result: dict[str, Any] | None, error_code: str | None
     ) -> None:
-        async with await self._connect() as conn:
+        async with await self._connect() as conn, conn.transaction():
             await conn.execute(
                 "UPDATE jobs SET status = %s, result = %s, error_code = %s, "
                 "pending_review = NULL, updated_at = now() WHERE job_id = %s",
                 (status, None if result is None else json.dumps(result), error_code, job_id),
             )
-            await conn.commit()
+            await _enqueue(conn, job_id)
 
     async def append_events(self, job_id: str, drafts: list[EventDraft]) -> list[EvidenceEvent]:
         async with await self._connect() as conn, conn.transaction():
@@ -645,7 +814,99 @@ class PostgresJobStore:
             stale = [row[0] for row in await cur.fetchall()]
             for job_id in stale:
                 await _append(conn, job_id, [lost_event(code)], self.seal_key)
+                await _enqueue(conn, job_id)
         return sorted(stale)
+
+    async def create_webhook(self, webhook: Webhook) -> None:
+        async with await self._connect() as conn, conn.transaction():
+            await conn.execute(
+                f"INSERT INTO webhooks ({_WEBHOOK_COLUMNS}) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (
+                    webhook.webhook_id,
+                    webhook.owner,
+                    webhook.role,
+                    webhook.url,
+                    list(webhook.events),
+                    webhook.app_id,
+                    webhook.created_at,
+                ),
+            )
+
+    async def list_webhooks(self, owner: str, role: str) -> list[Webhook]:
+        async with await self._connect() as conn:
+            cur = await conn.execute(
+                f"SELECT {_WEBHOOK_COLUMNS} FROM webhooks WHERE owner = %s AND role = %s "
+                "ORDER BY created_at",
+                (owner, role),
+            )
+            return [_webhook(r) for r in await cur.fetchall()]
+
+    async def delete_webhook(self, owner: str, role: str, webhook_id: str) -> bool:
+        async with await self._connect() as conn, conn.transaction():
+            cur = await conn.execute(
+                "DELETE FROM webhooks WHERE webhook_id = %s AND owner = %s AND role = %s",
+                (webhook_id, owner, role),
+            )
+            return bool(cur.rowcount)
+
+    async def list_deliveries(self, webhook_id: str, limit: int) -> list[Delivery]:
+        async with await self._connect() as conn:
+            cur = await conn.execute(
+                f"SELECT {_DELIVERY_COLUMNS} FROM webhook_deliveries WHERE webhook_id = %s "
+                "ORDER BY created_at DESC LIMIT %s",
+                (webhook_id, limit),
+            )
+            return [_delivery(r) for r in await cur.fetchall()]
+
+    async def due_deliveries(self, limit: int, lease: timedelta) -> list[tuple[Delivery, Webhook]]:
+        """Claim due deliveries: each is leased until it is recorded or the lease ends, so two
+        workers never send the same one at once."""
+        async with await self._connect() as conn, conn.transaction():
+            cur = await conn.execute(
+                f"SELECT {_DELIVERY_COLUMNS} FROM webhook_deliveries "
+                "WHERE state = 'pending' AND next_attempt_at <= now() "
+                "ORDER BY next_attempt_at LIMIT %s FOR UPDATE SKIP LOCKED",
+                (limit,),
+            )
+            due = [_delivery(r) for r in await cur.fetchall()]
+            out = []
+            for d in due:
+                await conn.execute(
+                    "UPDATE webhook_deliveries SET next_attempt_at = now() + %s "
+                    "WHERE delivery_id = %s",
+                    (lease, d.delivery_id),
+                )
+                wcur = await conn.execute(
+                    f"SELECT {_WEBHOOK_COLUMNS} FROM webhooks WHERE webhook_id = %s",
+                    (d.webhook_id,),
+                )
+                row = await wcur.fetchone()
+                if row is not None:
+                    out.append((d, _webhook(row)))
+            return out
+
+    async def record_delivery(
+        self,
+        delivery_id: str,
+        delivered: bool,
+        status_code: int | None,
+        error: str | None,
+        next_attempt_at: datetime | None,
+    ) -> None:
+        state = "delivered" if delivered else "pending" if next_attempt_at else "failed"
+        async with await self._connect() as conn, conn.transaction():
+            await conn.execute(
+                "UPDATE webhook_deliveries SET state = %s, attempts = attempts + 1, "
+                "next_attempt_at = %s, last_status_code = %s, last_error = %s, "
+                "updated_at = now() WHERE delivery_id = %s",
+                (
+                    state,
+                    None if delivered else next_attempt_at,
+                    status_code,
+                    error,
+                    delivery_id,
+                ),
+            )
 
     async def events(self, job_id: str) -> list[EvidenceEvent]:
         async with await self._connect() as conn:

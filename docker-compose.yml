@@ -158,6 +158,8 @@ services:
         AXIOM_JOB_TIMEOUT_SECONDS: ${AXIOM_JOB_TIMEOUT_SECONDS-900}
         # Model tokens one job may use, across its revisions; empty switches it off.
         AXIOM_JOB_TOKEN_CAP: ${AXIOM_JOB_TOKEN_CAP-150000}
+        # Hosts webhooks may call (ADR 0020); empty keeps webhooks off.
+        AXIOM_WEBHOOK_HOSTS: ${AXIOM_WEBHOOK_HOSTS:-}
         AXIOM_API_HOST: 0.0.0.0
         DATABASE_URL: postgresql://axiom:axiom@postgres:5432/axiom
         TOOL_GATEWAY_URL: http://tool-gateway:8003/mcp

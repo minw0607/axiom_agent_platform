@@ -304,3 +304,46 @@ def test_events_are_sealed_and_older_rows_read_as_unsealed(store: PostgresJobSto
     unsealed = asyncio.run(store.events(old.job.job_id))
     assert unsealed[0].seal is None
     assert verify_chain(unsealed, "pg-seal-key", "queued").sealed == "not_evaluated"
+
+
+def test_webhook_outbox_on_postgres(store: PostgresJobStore) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from axiom.webhooks.models import Webhook
+
+    now = datetime.now(UTC)
+    mine = Webhook(
+        webhook_id="whk_mine",
+        owner="rm-a",
+        role="submitter",
+        url="https://h/x",
+        events=["awaiting_review", "failed"],
+        created_at=now,
+    )
+    theirs = mine.model_copy(update={"webhook_id": "whk_theirs", "owner": "rm-b"})
+    officer = mine.model_copy(
+        update={"webhook_id": "whk_co", "owner": "co", "role": "reviewer", "app_id": "other_app"}
+    )
+    for w in (mine, theirs, officer):
+        asyncio.run(store.create_webhook(w))
+    assert [w.webhook_id for w in asyncio.run(store.list_webhooks("rm-a", "submitter"))] == [
+        "whk_mine"
+    ]
+    job = asyncio.run(store.submit("rm-a", "k-w", "h", "pkg-01")).job
+    assert job is not None
+    asyncio.run(store.finish(job.job_id, "awaiting_review", {}, None))
+    due = asyncio.run(store.due_deliveries(10, timedelta(seconds=60)))
+    assert [(d.webhook_id, d.status) for d, _ in due] == [("whk_mine", "awaiting_review")]
+    assert asyncio.run(store.due_deliveries(10, timedelta(seconds=60))) == []  # leased
+    [(d, w)] = due
+    assert w.url == "https://h/x"
+    later = now + timedelta(minutes=5)
+    asyncio.run(store.record_delivery(d.delivery_id, False, 500, "HTTP 500", later))
+    [row] = asyncio.run(store.list_deliveries("whk_mine", 10))
+    assert (row.state, row.attempts, row.last_status_code) == ("pending", 1, 500)
+    asyncio.run(store.record_delivery(d.delivery_id, True, 204, None, None))
+    [row] = asyncio.run(store.list_deliveries("whk_mine", 10))
+    assert (row.state, row.next_attempt_at) == ("delivered", None)
+    assert not asyncio.run(store.delete_webhook("rm-b", "submitter", "whk_mine"))
+    assert asyncio.run(store.delete_webhook("rm-a", "submitter", "whk_mine"))
+    assert asyncio.run(store.list_deliveries("whk_mine", 10)) == []
