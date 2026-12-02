@@ -208,3 +208,8 @@ Lesson: a validator that checks each answer is not the same as one that checks t
 - **Secrets are derived, not stored**, from the key the evidence seals use, with domain separation, so a database dump cannot forge a notification.
 - **Schemathesis decided the status codes.** A schema-valid URL the environment will not call was first a 422; the contract test called that rejecting valid data. A refusal by policy is now 403, a full quota 409, and shape rules (https, no credentials, unique events, known apps) moved into the schema, where breaking them is a genuine 422.
 
+**A restricted database role (Dec 2, phase 4).** Delegated: the migration step, the grants, the compose wiring and tests against a real Postgres ([ADR 0021](adr/0021-database-roles.md)).
+- **Each refusal is tested, not assumed:** UPDATE, DELETE and TRUNCATE on evidence, dropping or disabling its triggers, altering or dropping the table, creating a table, deleting a job. A whole memo also runs as the role, from submission to approval, with a verified chain.
+- **LangGraph's setup needed the owner.** The first run as the role failed on "permission denied for schema": the checkpoint setup's first statement is a `CREATE TABLE IF NOT EXISTS`, which needs CREATE even when the table exists. The owner's migration runs it; the role skips it.
+- **Scoped honestly.** The cloud deployment still uses the admin user; changing it needs a Container Apps job and a second secret, and Terraform cannot be run in this environment.
+

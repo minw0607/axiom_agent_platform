@@ -53,6 +53,18 @@ services:
       timeout: 3s
       retries: 10
 
+  # Runs once per start, as the database owner: creates or updates the schema and the
+  # restricted role the API and worker use (ADR 0021). Safe to run again.
+  migrate:
+    image: axiom-platform:dev
+    command: ["python", "-m", "axiom.jobs.migrate"]
+    environment:
+      DATABASE_URL: postgresql://axiom:axiom@postgres:5432/axiom
+      AXIOM_APP_DATABASE_URL: postgresql://axiom_app:${AXIOM_APP_DB_PASSWORD:-axiom_app}@postgres:5432/axiom
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   phoenix:
     image: arizephoenix/phoenix:version-20.27.0
     environment:
@@ -161,7 +173,10 @@ services:
         # Hosts webhooks may call (ADR 0020); empty keeps webhooks off.
         AXIOM_WEBHOOK_HOSTS: ${AXIOM_WEBHOOK_HOSTS:-}
         AXIOM_API_HOST: 0.0.0.0
-        DATABASE_URL: postgresql://axiom:axiom@postgres:5432/axiom
+        # The restricted app role (ADR 0021): it can add evidence but never change it, and
+        # cannot alter the schema. The owner's connection is the migrate service's alone.
+        DATABASE_URL: postgresql://axiom_app:${AXIOM_APP_DB_PASSWORD:-axiom_app}@postgres:5432/axiom
+        AXIOM_DB_MIGRATE: "0"
         TOOL_GATEWAY_URL: http://tool-gateway:8003/mcp
         OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
         MODEL_ALIAS_MAP: ${MODEL_ALIAS_MAP:-}
@@ -186,6 +201,8 @@ services:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/v1/ready')"]
       interval: 10s
@@ -210,6 +227,8 @@ services:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       api:
         condition: service_started
       tool-gateway:

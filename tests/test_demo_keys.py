@@ -145,3 +145,26 @@ def test_every_service_that_needs_a_secret_starts_after_the_keys_exist() -> None
     assert compose["services"]["tool-gateway"]["ports"] == ["127.0.0.1:8003:8003"]
     # Nothing in the stack refuses to start for want of a .env value.
     assert ":?" not in (REPO / "docker-compose.yml").read_text()
+
+
+def test_only_the_migration_holds_the_database_owners_connection() -> None:
+    # ADR 0021: the API and worker connect as the restricted app role and never migrate;
+    # they start only after the migration has finished.
+    compose = yaml.safe_load((REPO / "docker-compose.yml").read_text())
+    services = compose["services"]
+    owner = "postgresql://axiom:"
+    for name in ("api", "worker"):
+        env = services[name]["environment"]
+        assert env["DATABASE_URL"].startswith("postgresql://axiom_app:"), name
+        assert env["AXIOM_DB_MIGRATE"] == "0", name
+        assert not any(owner in str(v) for v in env.values()), name
+        assert services[name]["depends_on"]["migrate"]["condition"] == (
+            "service_completed_successfully"
+        )
+    migrate = services["migrate"]["environment"]
+    assert migrate["DATABASE_URL"].startswith(owner)
+    assert migrate["AXIOM_APP_DATABASE_URL"].startswith("postgresql://axiom_app:")
+    holders = [
+        n for n, s in services.items() if owner in str((s.get("environment") or {}).values())
+    ]
+    assert holders == ["migrate"]

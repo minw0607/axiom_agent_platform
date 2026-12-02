@@ -123,7 +123,9 @@ def create_app(settings: Settings | None = None, store: JobStore | None = None) 
     settings = settings or Settings.from_env()
     if store is None:
         store = (
-            PostgresJobStore(settings.database_url, settings.evidence_seal_key)
+            PostgresJobStore(
+                settings.database_url, settings.evidence_seal_key, settings.database_migrate
+            )
             if settings.database_url
             else InMemoryJobStore(settings.evidence_seal_key)
         )
