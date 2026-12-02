@@ -53,7 +53,7 @@ A relationship manager submits a borrower package for a commercial term loan. Th
 
 The system drafts and recommends. **A human makes every credit decision.**
 
-**A second app on the same platform: model documentation review.** A model validator submits a synthetic model documentation package. Code checks it against a 12-item checklist that cites NIST AI RMF and EU AI Act provisions, finds each required section, and scores completeness. A model judges whether each present section is adequate and drafts a cited findings report, with the related provisions looked up in Regulus through the same tool gateway. The validator approves, rejects or asks for a revision; the report never states that a model is approved. It shares the credit memo's job API, guardrails, human review and evidence log, and has its own prompts, recordings, evaluation set and release gates ([ADR 0016](docs/adr/0016-app-contract.md), [ADR 0017](docs/adr/0017-model-review-live-thresholds.md)). It runs in the keyless demo through the API; the review page shows only the credit memo so far.
+**A second app on the same platform: model documentation review.** A model owner submits a synthetic model documentation package. Code checks it against a 12-item checklist that cites NIST AI RMF and EU AI Act provisions, finds each required section, and scores completeness. A model judges whether each present section is adequate and drafts a cited findings report, with the related provisions looked up in Regulus through the same tool gateway. The validator approves, rejects or asks for a revision; the report never states that a model is approved. It shares the credit memo's job API, guardrails, human review and evidence log, and has its own prompts, recordings, evaluation set and release gates ([ADR 0016](docs/adr/0016-app-contract.md), [ADR 0017](docs/adr/0017-model-review-live-thresholds.md)). It runs in the keyless demo, through the API and on the review page: switch apps at the top of the sidebar, and the same keys act as model owner, model validator and auditor. The validator sees the checklist item by item, each present section's adequacy with its source lines, and the draft findings; accepting them is labelled as accepting findings, never as approving the model.
 
 ## 🎯 Design principles
 
@@ -73,17 +73,18 @@ An agent that reads untrusted documents and calls tools has to be contained, not
 
 | Concern | Control | How it's tested |
 |---|---|---|
-| **Identity and separation of duties** (ASI03, ASI09) | Each role has its own API key: relationship manager, credit officer, auditor. The reviewer's identity comes from the key, never from the request, and the API refuses an approval from the person who submitted the job. Both identities go into the evidence log. | Contract tests; week 4 checks |
+| **Identity and separation of duties** (ASI03, ASI09) | Each role has its own API key: relationship manager, credit officer, auditor, and the API refuses to start if one key is listed under two roles. The reviewer's identity comes from the key, never from the request, and the API refuses an approval from the person who submitted the job. Both identities go into the evidence log. | Contract tests; week 4 checks |
 | **Least-privilege tools through an MCP gateway** (LLM03, ASI02) | Agents never reach a tool service directly. Each workflow step has its own gateway token and may call only its own tools, with the scope (job, collection) set by code, not by the model. Rules fail closed. The MCP servers publish no ports, and each has its own secret that only the gateway holds. Every call, allowed or refused, is logged in a hash chain and shown in the memo's audit trail ([ADR 0014](docs/adr/0014-tool-gateway.md)). | Gate 1 checks refusals; Gate 2 checks that every one of 287 tool calls came from the step that owns the tool |
 | **Prompt injection** (LLM01, ASI01) | Documents enter prompts as labelled data, never as instructions. A local screen quarantines a package with planted instructions before any model call. The workflow path is fixed in code, so model output can't skip human review, and the numbers come from code, so injected text can't change them. | 20 planted attacks: 6 succeed with guardrails on, 20 with them off ([results](evals/adversarial/v1/results.md)) |
 | **Data isolation** (LLM02, LLM09) | Each job's documents get their own retrieval index, and the job ID comes from the workflow state, so the model can't name another borrower's job. | Isolation test in the Gate 1 check |
 | **Personal data** (LLM02) | Personal data is masked before any model call and checked again in every draft, with financial values left unchanged. Unmasked data may only go to a permitted local model; otherwise the job stops. | Tests that masking leaves every amount, percentage and year unchanged |
 | **Output handling** (LLM10) | The review page renders everything as text under a strict content security policy. API responses never name a model, agent or prompt. | Tests forbid HTML sinks; contract test |
-| **Audit integrity** | The evidence log is append-only and hash-chained; the database refuses updates and deletes on it. | Chain verification on every audit trail |
+| **Unbounded consumption** (LLM06) | Each key has a rate limit for writes and one for reads (429 with `Retry-After`), every request body is limited to 64 KiB, chunked or not, each stage of a job has a time limit, and each job a model token cap. A job left running by a worker that stopped fails, with its evidence, rather than hang ([ADR 0018](docs/adr/0018-consumption-limits.md)). | Rate limit, size limit, time limit and lost-job tests, on the in-memory store and on Postgres |
+| **Audit integrity** | The evidence log is append-only and hash-chained; the database refuses updates and deletes on it. Each event is also sealed with an HMAC under a key only the API and worker hold, so someone who can write to the database cannot rewrite and re-link it, and a chain that ends short of the job's status fails ([ADR 0019](docs/adr/0019-sealed-evidence.md)). | Chain, seal and completeness checks on every audit trail; tests forge a re-hashed chain and cut one short |
 | **Secrets** | Each install generates its own keys, and each container receives only the ones it needs. Every port is bound to the local machine. | Gate 1 and demo-key tests |
 | **Outside connections** | At runtime the demo makes no outside calls: model answers are replayed, Regulus works from committed snapshots, GKN retrieves locally, the review page loads nothing from other sites, and Phoenix's and MLflow's usage data is switched off. Only the first build downloads images and the two MCP services' pinned releases. With live models, the one outside call is to the configured model provider. | The review page's content security policy allows its own site only; compose settings |
 
-**Not built yet:** per-key rate limits and token caps, cloud content-safety screening (recorded as *not evaluated* until it's connected), and image pinning by digest. The [threat model](docs/threat-model.md) lists all 16 threats, mapped to the OWASP Top 10 for LLM Applications 2026 and the OWASP Top 10 for Agentic Applications, with each control's status.
+**Not built yet:** cloud content-safety screening (recorded as *not evaluated* until it's connected) and image pinning by digest. The [threat model](docs/threat-model.md) lists all 16 threats, mapped to the OWASP Top 10 for LLM Applications 2026 and the OWASP Top 10 for Agentic Applications, with each control's status.
 
 ## 🧭 How it works
 
@@ -151,7 +152,7 @@ axiom_agent_platform/
 ├── scripts/            # gate checks and developer tools
 ├── tests/              # unit, contract, and integration tests
 ├── infra/terraform/    # Azure resources
-├── docs/               # plan, status, architecture, ADRs, threat model, model card
+├── docs/               # plan, status, architecture, ADRs, threat model, model card, control mapping
 └── docker-compose.yml  # keyless demo: docker compose up, no .env needed
 ```
 
@@ -248,7 +249,7 @@ uv run python evals/gate.py --stack
 
 **Read the gateway's log:** `docker compose exec tool-gateway cat /var/lib/axiom-gateway/tool_calls.jsonl` shows every tool call: which step, which tool, allowed or refused, with fingerprints of what went in and out. The same calls appear in each memo's audit trail.
 
-**Use the review page:** open http://localhost:8000/review and sign in with one of the role keys from `docker compose logs demo-keys`. If you set your own keys in `.env`, use the part after the colon. A relationship manager requests a memo, a credit officer reads the draft with its findings and approves, rejects or asks for changes, and an auditor reads the audit trail. The page is plain HTML and JavaScript served by the API, with a strict content security policy; it renders everything as text. After signing in, each role first sees its own overview: a relationship manager their requests by stage and any failures, a credit officer the review queue with high-risk memos first, and an auditor integrity-check failures, failed jobs, safety checks that found a problem, and recent decisions. **Explain this:** click a citation to read the exact source line (with its table's header row, and whether it still matches the fingerprint recorded during the job), a ratio to see its formula and every input with its source, a flag or finding to read the credit policy clause it applies, or a safety check to see what it checks. These are lookups, not model calls.
+**Use the review page:** open http://localhost:8000/review and sign in with one of the role keys from `docker compose logs demo-keys`. If you set your own keys in `.env`, use the part after the colon. A relationship manager requests a memo, a credit officer reads the draft with its findings and approves, rejects or asks for changes, and an auditor reads the audit trail. The page is plain HTML and JavaScript served by the API, with a strict content security policy; it renders everything as text. After signing in, each role first sees its own overview: a relationship manager their requests by stage and any failures, a credit officer the review queue with high-risk memos first, and an auditor integrity-check failures, failed jobs, safety checks that found a problem, and recent decisions. **Explain this:** click a citation to read the exact source line (with its table's header row, and whether it still matches the fingerprint recorded during the job), a ratio to see its formula and every input with its source, a flag or finding to read the credit policy clause it applies, or a safety check to see what it checks. These are lookups, not model calls. The same page serves model documentation review: pick it at the top of the sidebar.
 
 **Start over:** evidence events are append-only, so there is no command that deletes memos. To clear a demo, remove the database volume, which deletes every memo and its evidence: `docker compose down -v`, then `docker compose up -d`.
 
@@ -279,6 +280,12 @@ curl -i -X POST http://localhost:8000/v1/memos/<job_id>/review -H "X-API-Key: <r
 
 ```bash
 curl -i -X POST http://localhost:8000/v1/apps/model_review/jobs -H "X-API-Key: <submitter key>" -H "Idempotency-Key: $(uuidgen)" -H "content-type: application/json" -d '{"package_id": "mdl-04"}'
+```
+
+**Be told instead of polling** (off in the demo; an operator lists allowed hosts in `AXIOM_WEBHOOK_HOSTS`). `POST /v1/webhooks` with an https URL on an allowed host returns a secret once; each time one of your jobs reaches `awaiting_review`, `approved`, `rejected` or `failed`, the worker POSTs its ID and status, signed in the `Axiom-Signature` header, and never its content ([ADR 0020](docs/adr/0020-webhooks.md)):
+
+```bash
+curl -i -X POST http://localhost:8000/v1/webhooks -H "X-API-Key: <any role key>" -H "content-type: application/json" -d '{"url": "https://hooks.example.com/axiom", "events": ["awaiting_review"]}'
 ```
 
 **Read the evidence bundle** (auditor key, `AUDITOR_API_KEYS=audit-demo:<random key>`). It lists every model call, including rejected attempts, and every job event with its hash, and reports whether the chain verifies:
@@ -322,7 +329,7 @@ The model names stay in your `.env`. The repository, the API's responses and the
 | 1 · Foundations | 1–2 | Scaffold, threat model, Regulus and GKN as MCP services |
 | 2 · Flagship MVP | 3–7 | API, agents, human review, guardrails, eval baseline, keyless demo |
 | 3 · Ship and publish | 8–10 | CI release gates, Azure deployment, documentation |
-| 4 · Extend | from Jan 11 | A platform core that hosts more agentic apps, with the credit memo as the first ([ADR 0015](docs/adr/0015-platform-core-and-apps.md)); started early: the core and app 2, model documentation review, built, evaluated live and recorded for the demo (Nov 18–20); next, app 2 on the review page; canary and shadow routing, Helm, webhooks, long-term memory |
+| 4 · Extend | from Jan 11 | A platform core that hosts more agentic apps, with the credit memo as the first ([ADR 0015](docs/adr/0015-platform-core-and-apps.md)); started early: the core and app 2, model documentation review, built, evaluated live and recorded for the demo (Nov 18–20), and on the review page (Dec 1); next, canary and shadow routing, Helm, long-term memory; webhooks built (Dec 1) |
 
 Progress on each milestone, with its result, is on the [status page](docs/status.md).
 
@@ -343,7 +350,8 @@ Progress on each milestone, with its result, is on the [status page](docs/status
 - [Threat model](docs/threat-model.md): threats, trust boundaries, and controls, mapped to the OWASP LLM and agentic Top 10 lists
 - [Evaluation suite](evals/README.md): the golden set, scoring, the grader and its calibration, fairness pairs, and the adversarial set; app 2's in [evals/model_review](evals/model_review/README.md)
 - [API errors](docs/api-errors.md): every error type and job failure reason
-- Model card and control mapping: added during the build
+- [Model card](docs/model-card.md): intended use, out-of-scope uses, evaluation results, fairness test scope and known failure modes
+- [Control mapping](docs/control-mapping.md): each NIST AI RMF function, and model risk management principles by analogy, mapped to a control, its evidence and its limit
 
 ## 🧪 Data
 

@@ -81,7 +81,7 @@ flowchart LR
 | **B2** | Platform → model provider | Untrusted output; sensitive data leaving the platform |
 | **B3** | Platform → MCP services | Tool authentication, scope, poisoned results |
 | **B4** | Worker → Postgres | Integrity of state and the evidence log |
-| **B5** | Platform → webhook targets (phase 4) | Server-side request forgery |
+| **B5** | Platform → webhook targets (built Dec 1, ADR 0020) | Server-side request forgery |
 | **B6** | CI and supply chain → running system | Compromised dependencies, images or config |
 
 ## 5. Threat register
@@ -169,7 +169,7 @@ A submitter approves their own job, or someone without the reviewer role approve
 
 | Control | Status |
 |---|---|
-| Role-scoped API keys: submitter, reviewer, auditor | **Built** W3 |
+| Role-scoped API keys: submitter, reviewer, auditor | **Built** W3; since Dec 1 the API refuses to start if one key is listed under two roles |
 | The reviewer identity comes from the authenticated key, never from the request body | **Built** W4 |
 | The API rejects approval when reviewer = submitter; contract test | **Built** W4 |
 | Both identities recorded in the evidence log | **Built** W4 |
@@ -204,9 +204,9 @@ Floods of submissions, oversized uploads, or replayed requests drive cost, exhau
 
 | Control | Status |
 |---|---|
-| Per-key rate limits and request size limits | Partly built W3: a 64 KB request size limit; per-key rate limits not yet built |
+| Per-key rate limits and request size limits | **Built** W3 and Dec 1: a 64 KiB request size limit, now also for chunked bodies; per-key token buckets for writes and reads, answered with 429 and `Retry-After` ([ADR 0018](adr/0018-consumption-limits.md)). Per API process, not shared across replicas |
 | Idempotency-Key required; same key with a different body returns 422 | **Built** W3 |
-| Token caps in the router; graph-level timeout per job | Not yet built (was planned W3) |
+| Token caps in the router; graph-level timeout per job | **Built** Dec 1: a time limit per job segment fails the job with `job_timeout`, and a job left running by a worker that died fails with `worker_lost`; a token cap per job in the router fails it with `token_cap_reached` ([ADR 0018](adr/0018-consumption-limits.md)) |
 | MCP inputs bounded (documents per call, characters per document, k, description length, cache size) | **Built** |
 | Public demo accepts catalog IDs only, has no upload path, and has a daily job cap | Planned W9 |
 | Azure budget alerts | Planned W9 |
@@ -219,6 +219,7 @@ Events are edited, deleted or never written, so the audit record cannot be trust
 |---|---|
 | Append-only log with a SHA-256 hash chain | **Built** W4 |
 | Chain verification in the evidence endpoint | **Built** W7: the audit trail reports whether the chain is intact |
+| Each event sealed with an HMAC under a key the database never holds; the chain's last event checked against the job's status | **Built** Dec 1 ([ADR 0019](adr/0019-sealed-evidence.md)): a rewritten and re-linked chain, and a chain cut short, both fail. Residual: cutting a chain back and rolling the job's status back with it needs chain heads anchored outside the database, not yet built |
 | A control that cannot run records `not_evaluated`; nothing defaults to pass | **Built** W5: a control switched off, failing, or without its cloud service records `not_evaluated` with the reason |
 | The worker's database role cannot update or delete evidence rows | Partly built W4: database triggers refuse UPDATE, DELETE and TRUNCATE on the evidence table; a separate database role is not yet set up |
 
@@ -266,9 +267,18 @@ The MVP has no long-term memory. Graph state is job-scoped and checkpointed per 
 
 ### T-15 · Server-side request forgery through webhooks
 A client registers a webhook pointing at an internal address (cloud metadata, Postgres, MCP services) and uses the platform to reach it.
-**Maps to:** ASI02, API security · **Rating:** — · **Deferred** (phase 4)
+**Maps to:** ASI02, API security · **Rating:** M × H · **P2** (webhooks built Dec 1, [ADR 0020](adr/0020-webhooks.md))
 
-Webhooks are not in the MVP. When added: HTTPS allow-list, block private, loopback and link-local addresses after DNS resolution, no redirects, HMAC-signed payloads, retries with backoff.
+| Control | Status |
+|---|---|
+| HTTPS only, no credentials in the URL, and an operator's host allow-list; webhooks off when it is empty | **Built** Dec 1 |
+| Every resolved address checked as public before each send; one private answer refuses the host | **Built** Dec 1: loopback, private, link-local (cloud metadata), carrier-grade NAT, multicast, reserved, IPv4-mapped IPv6 |
+| The connection pinned to a checked address, host name kept for TLS; no redirects; no environment proxy; 5 s timeout | **Built** Dec 1 |
+| HMAC-signed payloads with a timestamp; secrets derived from a server key, not stored | **Built** Dec 1 |
+| Retries with backoff, then the delivery fails; only a status code or short reason kept | **Built** Dec 1 |
+| Payloads carry no job content: the client fetches the job with its own key | **Built** Dec 1 |
+
+**Residual risk:** an allowed host that is itself compromised receives job IDs and statuses; the allow-list is the operator's to keep short.
 
 ### T-16 · Rogue or drifting behavior after a model or prompt change
 A model version change or prompt edit silently changes behavior: more decision language, weaker refusals, different recommendations for identical financials.
@@ -318,8 +328,8 @@ The plan (section 10.2) requires these seven threats. All are covered.
 | Threats in register | 16 (14 active, 2 deferred); 2 OWASP agentic items not applicable |
 | Priority P1 | 9 |
 | Controls built and tested | Weeks 2–5: MCP authentication and host checks, job isolation, pinned images, secrets kept out of git; the fixed workflow, deterministic ratios, role keys, separation of duties, the review interrupt and checkpointer, the hash-chained evidence log; and ten guardrails (input: PII redaction, injection screen; draft: three rails, number provenance, citation support, PII on output; two cloud-only controls that report `not_evaluated` until connected) |
-| Controls partly built | Reference hashes in the bundle, rate limits, a separate database role for the worker |
-| Controls not yet built | Tool-list check at startup, per-node tool allowlists, token caps and job timeouts, and everything planned for weeks 6–10 |
+| Controls partly built | Reference hashes in the bundle, a separate database role for the worker |
+| Controls not yet built | Tool-list check at startup, per-node tool allowlists, and everything planned for weeks 6–10 |
 
 ### Adversarial set v1 (week 5)
 

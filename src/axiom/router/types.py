@@ -59,6 +59,13 @@ class FailClosed(RuntimeError):
     """No permitted model can take this request. The job must stop."""
 
 
+class TokenCapReached(RuntimeError):
+    """The job has used its token allowance (AXIOM_JOB_TOKEN_CAP). The job must stop.
+
+    Not a ProviderError or FailClosed: a node that tolerates a model being unavailable must
+    still stop here, because every later call would be refused too."""
+
+
 class ModelAdapter(Protocol):
     provider: str
 

@@ -146,3 +146,68 @@ def test_the_auditor_dashboard_reports_triggered_safety_checks(
     [item] = section(dashboard(client, "auditor"), "Safety checks that found a problem")
     assert item["code"] == "on_task" and item["tone"] == "warn"
     asyncio.run(asyncio.sleep(0))
+
+
+# One app at a time (ADR 0016): ?app_id= filters to that app's jobs and uses its words.
+
+
+def _two_apps(store: InMemoryJobStore) -> Iterator[TestClient]:
+    from dataclasses import replace
+
+    from axiom.jobs.worker import build_context, run_once
+    from test_model_review_workflow import FakeLibrary, careful, context
+
+    settings = replace(SETTINGS_SOD, mode="local")  # app 2 has no scripted recordings
+    with TestClient(create_app(settings, store)) as c:
+        submit(c, "pkg-04", "k-memo")
+        for pkg in ("mdl-02", "mdl-01"):
+            r = c.post(
+                "/v1/apps/model_review/jobs",
+                json={"package_id": pkg},
+                headers={"X-API-Key": KEYS["submitter"], "Idempotency-Key": f"k-{pkg}"},
+            )
+            assert r.status_code == 202
+        ctx = {
+            "credit_memo": build_context(SETTINGS_SOD, "credit_memo"),
+            "model_review": context(careful(), FakeLibrary()),
+        }
+        while asyncio.run(run_once(store, ctx, SETTINGS_SOD)):
+            pass
+        yield c
+
+
+def test_the_queue_for_one_app_uses_its_words_and_its_attention_rule(
+    store: InMemoryJobStore,
+) -> None:
+    for c in _two_apps(store):
+        r = c.get("/v1/dashboard?app_id=model_review", headers={"X-API-Key": KEYS["reviewer"]})
+        board = r.json()
+        assert board["jobs_considered"] == 2
+        assert tiles(board)["awaiting_review"] == 2 and tiles(board)["high_risk"] == 1
+        risk = next(t for t in board["tiles"] if t["key"] == "high_risk")
+        assert risk["label"] == "Waiting, with critical checklist gap"
+        [first, second] = section(board, "Review queue, riskiest first")
+        assert first["package_id"] == "mdl-02" and first["app_id"] == "model_review"
+        assert first["reason"].startswith("1 critical checklist gap: MR-")
+        assert second["reason"] == "No critical checklist gap raised"
+
+        memos = c.get("/v1/dashboard?app_id=credit_memo", headers={"X-API-Key": KEYS["reviewer"]})
+        [memo] = section(memos.json(), "Review queue, riskiest first")
+        assert memo["package_id"] == "pkg-04" and memo["app_id"] == "credit_memo"
+
+        every = dashboard(c, "reviewer")  # no app_id: every job, as before
+        assert every["jobs_considered"] == 3
+
+
+def test_the_submitter_overview_names_the_apps_reviewer(store: InMemoryJobStore) -> None:
+    for c in _two_apps(store):
+        board = c.get(
+            "/v1/dashboard?app_id=model_review", headers={"X-API-Key": KEYS["submitter"]}
+        ).json()
+        labels = {t["key"]: t["label"] for t in board["tiles"]}
+        assert labels["awaiting_review"] == "With a model validator"
+
+
+def test_an_unknown_app_is_refused(client: TestClient) -> None:
+    r = client.get("/v1/dashboard?app_id=nope", headers={"X-API-Key": KEYS["reviewer"]})
+    assert r.status_code == 422 and r.json()["type"].endswith("#invalid-request")

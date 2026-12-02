@@ -68,6 +68,8 @@ locals {
     "gkn-mcp-secret",
     "regulus-mcp-secret",
     "tool-gateway-operator-token",
+    # Seals the evidence log (ADR 0019); the API and worker hold it, the database never does.
+    "evidence-seal-key",
   ]
   secret_names = concat(
     ["database-url", "tool-gateway-tokens"],

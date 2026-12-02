@@ -1,19 +1,66 @@
-// Axiom memo review page. Plain JavaScript, no build step, no third-party code.
+// Axiom review page: every app on the platform (ADR 0016). Plain JavaScript, no build step,
+// no third-party code.
 // Every value from the API is inserted as text (textContent / text nodes), never as HTML.
 "use strict";
 
 const KEY_STORE = "axiom.reviewKey";
 const POLL_MS = 2500;
 
+// {noun}, {Noun}, {reviewer} and {submitter} are filled in with the open app's words.
 const STATUS = {
   queued: { label: "Queued", tone: "", text: "Waiting for the platform to start." },
-  running: { label: "Drafting", tone: "", text: "The platform is drafting the memo. This page updates by itself." },
-  awaiting_review: { label: "Needs review", tone: "accent", text: "The draft is ready and waiting for a credit officer's decision." },
-  revising: { label: "Revising", tone: "", text: "The platform is redrafting with the credit officer's comments." },
-  finalizing: { label: "Finalizing", tone: "", text: "Recording the credit officer's decision." },
-  approved: { label: "Memo approved", tone: "good", text: "A credit officer approved this memo and the recommendation in it." },
-  rejected: { label: "Memo rejected", tone: "bad", text: "A credit officer rejected this memo. It will not be used." },
-  failed: { label: "Failed", tone: "bad", text: "The platform could not finish this memo. Nothing was decided." },
+  running: { label: "Drafting", tone: "", text: "The platform is drafting the {noun}. This page updates by itself." },
+  awaiting_review: { label: "Needs review", tone: "accent", text: "The draft is ready and waiting for a {reviewer}'s decision." },
+  revising: { label: "Revising", tone: "", text: "The platform is redrafting with the {reviewer}'s comments." },
+  finalizing: { label: "Finalizing", tone: "", text: "Recording the {reviewer}'s decision." },
+  approved: { label: "{Noun} approved", tone: "good", text: "{approvedText}" },
+  rejected: { label: "{Noun} rejected", tone: "bad", text: "A {reviewer} rejected this {noun}. It will not be used." },
+  failed: { label: "Failed", tone: "bad", text: "The platform could not finish this {noun}. Nothing was decided." },
+};
+// What differs between apps on this page. Role names come from GET /v1/apps.
+const FRAMEWORKS = { nist_ai_rmf: "NIST AI RMF", eu_ai_act: "EU AI Act" };
+const APP_UI = {
+  credit_memo: {
+    brand: "credit memo review",
+    packagesPath: "/v1/packages",
+    name: (p) => p.borrower_name,
+    requestTitle: "Request a memo",
+    packageLabel: "Borrower",
+    requestButton: "Request draft memo",
+    documents: "the borrower's documents",
+    approvedText: "A credit officer approved this memo and the recommendation in it.",
+    attentionHint: "Memos with high-severity risk come first.",
+    guardrails: {},
+  },
+  model_review: {
+    brand: "model documentation review",
+    packagesPath: "/v1/apps/model_review/packages",
+    name: (p) => p.model_name,
+    requestTitle: "Request a documentation review",
+    packageLabel: "Model",
+    requestButton: "Request findings report",
+    documents: "the model's documentation",
+    approvedText: "A model validator accepted these findings. This is not a validation decision about the model.",
+    // Never "approved": nothing on the page may read as approval of the model itself.
+    approvedLabel: "Findings accepted",
+    attentionHint: "Reports with critical checklist gaps come first.",
+    guardrails: {
+      decision_language: "No validation decision about the model stated",
+      on_task: "Only report content (no asides, links or echoed instructions)",
+      number_provenance: "Every number traces to the documentation or the checklist",
+      pii_output: "No personal data in the report",
+    },
+  },
+};
+const DOC_STATUS = {
+  no_material_gaps: { label: "No material gaps", tone: "good" },
+  remediation_needed: { label: "Remediation needed", tone: "warn" },
+  major_gaps: { label: "Major gaps", tone: "bad" },
+};
+const SECTION_OUTCOME = {
+  present: { label: "Present", tone: "good" },
+  empty: { label: "Empty", tone: "bad" },
+  missing: { label: "Missing", tone: "bad" },
 };
 const ACTIVE = new Set(["queued", "running", "revising", "finalizing"]);
 const TABS = [
@@ -23,6 +70,7 @@ const TABS = [
   { id: "all", label: "All", statuses: null },
 ];
 const ROLE_LABEL = { submitter: "relationship manager", reviewer: "credit officer", auditor: "auditor" };
+const APP_STORE = "axiom.reviewApp";
 const RATIOS = [
   ["dscr", "Debt service coverage (DSCR)", "x"],
   ["pro_forma_dscr", "DSCR with the new loan", "x"],
@@ -36,18 +84,18 @@ const RATIOS = [
   ["proposed_annual_debt_service", "Annual debt service with the new loan", "$"],
 ];
 const EVENT_LABEL = {
-  job_submitted: "Memo requested",
+  job_submitted: "{Noun} requested",
   job_started: "Platform started drafting",
   model_call: "AI step",
   tool_call: "Tool used",
   guardrail_checked: "Safety check",
   node_completed: "Step finished",
   node_failed: "Step failed",
-  job_awaiting_review: "Paused for a credit officer",
-  review_submitted: "Credit officer decided",
+  job_awaiting_review: "Paused for a {reviewer}",
+  review_submitted: "{Reviewer} decided",
   job_resumed: "Platform resumed",
-  job_approved: "Memo approved",
-  job_rejected: "Memo rejected",
+  job_approved: "{Noun} approved",
+  job_rejected: "{Noun} rejected",
   job_failed: "Job failed",
 };
 const TOOL_LABEL = {
@@ -80,18 +128,26 @@ const ERROR_TEXT = {
     "The draft still failed a safety check after one automatic correction, so it was not sent for review. An auditor can see which check.",
   no_permitted_model: "Personal data could not be masked, and no model is allowed to see it unmasked here.",
   invalid_package: "The package could not be read, or loan terms are missing.",
+  job_timeout: "The work took longer than this environment allows, so it was stopped. Request the memo again.",
+  token_cap_reached: "The job used all the model capacity this environment allows for one memo, so it was stopped.",
+  worker_lost: "The service working on this job stopped before it finished. Request the memo again.",
 };
 const STEP_LABEL = {
   intake: "reading the documents",
   analyst: "financial analysis",
   drafter: "drafting",
   compliance: "compliance review",
+  assessor: "assessing each section",
+  provisions: "looking up governance provisions",
   finalize: "finalizing",
 };
 
 const state = {
   key: null,
   me: null,
+  apps: [], // from GET /v1/apps
+  app: null, // the open app
+  checklist: null, // model documentation review's checklist, for item titles
   packages: new Map(),
   jobs: [],
   tab: "all",
@@ -210,9 +266,38 @@ function clock(iso) {
   return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
+// The open app's words, for text with {noun}, {reviewer} and the like.
+function words(text) {
+  const app = state.app || { noun: "memo", roles: { reviewer: "Credit officer", submitter: "Relationship manager" } };
+  const ui = APP_UI[app.app_id] || APP_UI.credit_memo;
+  const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
+  const reviewer = String(app.roles.reviewer).toLowerCase();
+  return String(text)
+    .replaceAll("{approvedText}", ui.approvedText)
+    .replaceAll("{noun}", app.noun)
+    .replaceAll("{Noun}", cap(app.noun))
+    .replaceAll("{reviewer}", reviewer)
+    .replaceAll("{Reviewer}", cap(reviewer))
+    .replaceAll("{submitter}", String(app.roles.submitter).toLowerCase());
+}
+
+function ui() {
+  return APP_UI[state.app && state.app.app_id] || APP_UI.credit_memo;
+}
+
+// This app's job routes: /v1/apps/{app_id}/jobs.
+function jobsPath(suffix = "") {
+  return `/v1/apps/${encodeURIComponent(state.app.app_id)}/jobs${suffix}`;
+}
+
+function jobPath(suffix = "") {
+  return jobsPath(`/${encodeURIComponent(state.selectedId)}${suffix}`);
+}
+
+// The name of what a job is about: a borrower, or a model.
 function borrower(packageId) {
   const p = state.packages.get(packageId);
-  return p ? p.borrower_name : packageId;
+  return p ? ui().name(p) : packageId;
 }
 
 // "approve_with_conditions" -> "approve with conditions"
@@ -222,7 +307,8 @@ function recommendation(value) {
 
 function pill(status) {
   const s = STATUS[status] || { label: status, tone: "" };
-  return el("span", { class: `pill ${s.tone}` }, s.label);
+  const label = status === "approved" && ui().approvedLabel ? ui().approvedLabel : words(s.label);
+  return el("span", { class: `pill ${s.tone}` }, label);
 }
 
 function severityPill(finding) {
@@ -240,11 +326,61 @@ async function signIn(key) {
   const me = await api("GET", "/v1/me");
   state.me = me;
   storage("set", key);
-  const packages = await api("GET", "/v1/packages");
+  state.apps = (await api("GET", "/v1/apps")).filter((a) => APP_UI[a.app_id]);
+  let saved = null;
+  try {
+    saved = window.sessionStorage.getItem(APP_STORE);
+  } catch (_) {
+    saved = null;
+  }
+  await openApp(state.apps.find((a) => a.app_id === saved) || state.apps[0]);
+}
+
+// Switch the page to one app: its catalog, its jobs, its overview and its words.
+async function openApp(app) {
+  state.app = app;
+  try {
+    window.sessionStorage.setItem(APP_STORE, app.app_id);
+  } catch (_) {
+    // the page works without remembering the app
+  }
+  if (history.state && history.state.jobId) history.replaceState(null, "");
+  Object.assign(state, {
+    jobs: [], selectedId: null, job: null, evidence: null, evidenceError: null, pending: null,
+    decisionError: null, comments: "", dashboard: null, dashboardError: null, listLoaded: false,
+    lookups: new Map(), checklist: null,
+  });
+  const packages = await api("GET", ui().packagesPath);
   state.packages = new Map(packages.map((p) => [p.package_id, p]));
-  state.tab = me.role === "reviewer" ? "review" : "all";
+  if (app.app_id === "model_review") state.checklist = await api("GET", "/v1/apps/model_review/checklist");
+  state.tab = state.me.role === "reviewer" ? "review" : "all";
   showApp();
   await Promise.all([refreshList(), loadDashboard()]);
+}
+
+function renderApps() {
+  const nav = $("apps");
+  nav.hidden = state.apps.length < 2;
+  nav.replaceChildren(
+    ...state.apps.map((a) =>
+      el(
+        "button",
+        {
+          class: "app-button",
+          type: "button",
+          "aria-pressed": state.app && a.app_id === state.app.app_id ? "true" : "false",
+          onclick: () => {
+            if (a.app_id === state.app.app_id) return;
+            openApp(a).catch((error) => {
+              state.dashboardError = explain(error);
+              renderDetail();
+            });
+          },
+        },
+        a.title,
+      ),
+    ),
+  );
 }
 
 function signOut() {
@@ -266,14 +402,20 @@ function showApp() {
   $("sign-in").hidden = true;
   $("app").hidden = false;
   $("who").hidden = false;
-  $("who-label").textContent = `${state.me.name} · ${ROLE_LABEL[state.me.role] || state.me.role}`;
+  const role = (state.app && state.app.roles[state.me.role]) || ROLE_LABEL[state.me.role] || state.me.role;
+  $("who-label").textContent = `${state.me.name} · ${String(role).toLowerCase()}`;
+  $("brand-app").textContent = `· ${ui().brand}`;
+  renderApps();
   const request = $("request");
   request.hidden = state.me.role !== "submitter";
   if (!request.hidden) {
+    $("request-title").textContent = ui().requestTitle;
+    $("package-label").textContent = ui().packageLabel;
+    $("request-button").textContent = ui().requestButton;
     const select = $("package-select");
     select.replaceChildren(
       ...[...state.packages.values()].map((p) =>
-        el("option", { value: p.package_id }, `${p.borrower_name} (${p.package_id})`),
+        el("option", { value: p.package_id }, `${ui().name(p)} (${p.package_id})`),
       ),
     );
   }
@@ -339,15 +481,17 @@ function renderList() {
   empty.hidden = jobs.length > 0;
   empty.textContent =
     state.me && state.me.role === "submitter" && state.jobs.length === 0
-      ? "No memos yet. Request one above."
+      ? words("No {noun}s yet. Request one above.")
       : state.tab === "review"
-        ? "Nothing is waiting for review. A memo appears here once a relationship manager requests one."
-        : "No memos here.";
+        ? words("Nothing is waiting for review. A {noun} appears here once a {submitter} requests one.")
+        : words("No {noun}s here.");
 }
 
 async function refreshList() {
   try {
-    const data = await api("GET", "/v1/memos?limit=200");
+    const app = state.app;
+    const data = await api("GET", jobsPath("?limit=200"));
+    if (app !== state.app) return; // the app changed while this was loading
     const changed = !state.listLoaded || JSON.stringify(data.items) !== JSON.stringify(state.jobs);
     state.jobs = data.items;
     state.listLoaded = true;
@@ -389,7 +533,7 @@ async function select(jobId, fromHistory = false) {
 async function loadSelected() {
   if (!state.selectedId) return;
   try {
-    const job = await api("GET", `/v1/memos/${encodeURIComponent(state.selectedId)}`);
+    const job = await api("GET", jobPath());
     if (job.job_id !== state.selectedId) return;
     const changed = !state.job || state.job.status !== job.status;
     state.job = job;
@@ -407,7 +551,7 @@ async function requestMemo() {
   button.disabled = true;
   try {
     const packageId = $("package-select").value;
-    const accepted = await api("POST", "/v1/memos", { package_id: packageId }, newKey());
+    const accepted = await api("POST", jobsPath(), { package_id: packageId }, newKey());
     await refreshList();
     state.tab = "all";
     renderTabs();
@@ -449,8 +593,8 @@ function renderDetail() {
         "p",
         { class: "status-text" },
         ACTIVE.has(job.status) ? el("span", { class: "spinner" }) : null,
-        status.text,
-        job.error ? ` ${ERROR_TEXT[job.error.code] || ""} Error code: ${job.error.code}.` : "",
+        words(status.text),
+        job.error ? ` ${words(ERROR_TEXT[job.error.code] || "")} Error code: ${job.error.code}.` : "",
       ),
     ),
   ];
@@ -466,6 +610,17 @@ function renderDetail() {
     parts.push(renderMemo(memo));
     parts.push(renderRatios(memo));
     parts.push(renderChecks(memo));
+  }
+  const report = job.report;
+  if (report) {
+    parts.push(renderReportSummary(job, report));
+    if (state.me.role === "reviewer" && job.status === "awaiting_review") parts.push(renderDecision(job));
+    if (state.me.role === "submitter" && job.status === "awaiting_review") {
+      parts.push(el("div", { class: "notice" }, "A model validator will review these findings. You can't decide on a review you requested."));
+    }
+    parts.push(renderChecklist(report));
+    parts.push(renderGuardrails(job, report));
+    parts.push(renderReport(report));
   }
   if (job.reviews && job.reviews.length) parts.push(renderReviews(job));
   if (state.me.role === "auditor") parts.push(renderAudit(job));
@@ -535,12 +690,17 @@ function renderDecision(job) {
     state.pending = { decision, idem: newKey() };
     renderDetail();
   };
-  const rec = recommendation(job.memo.draft_recommendation);
-  const verbs = {
-    approve: `Approve this memo and its recommendation to ${rec}?`,
-    revise: "Send it back for changes?",
-    reject: "Reject this memo? It will not be used.",
-  };
+  const verbs = job.memo
+    ? {
+        approve: `Approve this memo and its recommendation to ${recommendation(job.memo.draft_recommendation)}?`,
+        revise: "Send it back for changes?",
+        reject: "Reject this memo? It will not be used.",
+      }
+    : {
+        approve: "Accept these findings? This is not a validation decision about the model.",
+        revise: "Send the report back for changes?",
+        reject: "Reject this report? It will not be used.",
+      };
   const confirm = state.pending
     ? el(
         "div",
@@ -557,7 +717,9 @@ function renderDecision(job) {
     el(
       "p",
       { class: "muted" },
-      "Read the findings and the draft below, then decide. Approving accepts the memo and its recommendation; rejecting discards the memo. You are accountable for this decision. ",
+      job.memo
+        ? "Read the findings and the draft below, then decide. Approving accepts the memo and its recommendation; rejecting discards the memo. You are accountable for this decision. "
+        : "Read the checklist and the draft findings below, then decide. Approving accepts the findings as a record of the documentation review; it does not approve the model. ",
       left > 0 ? `You can ask for changes ${left} more time${left === 1 ? "" : "s"}.` : "No more revisions are allowed: approve or reject.",
     ),
     el("label", { for: "comments" }, "Comments ", el("span", { class: "muted" }, "(required when asking for changes)")),
@@ -581,7 +743,7 @@ async function submitDecision() {
   try {
     await api(
       "POST",
-      `/v1/memos/${encodeURIComponent(state.selectedId)}/review`,
+      jobPath("/review"),
       { decision: state.pending.decision, comments: state.comments.trim() },
       state.pending.idem,
     );
@@ -641,9 +803,9 @@ const FINGERPRINT = {
 };
 const CP_REF = /^CP-\d+(\.\d+)?$/;
 
-// "pkg-04-income_statement" -> "income statement"
+// "pkg-04-income_statement" -> "income statement"; "mdl-04-monitoring_plan" -> "monitoring plan"
 function docLabel(docId) {
-  return String(docId).replace(/^pkg-\d+-/, "").replaceAll("_", " ");
+  return String(docId).replace(/^(pkg|mdl)-\d+-/, "").replaceAll("_", " ");
 }
 
 function citeLabel(c) {
@@ -662,7 +824,7 @@ async function lookup(key, path) {
 
 function sourceLookup(c) {
   const q = new URLSearchParams({ doc_id: c.doc_id, locator: c.locator });
-  return lookup(`src|${c.doc_id}|${c.locator}`, `/v1/memos/${encodeURIComponent(state.selectedId)}/source?${q}`);
+  return lookup(`src|${c.doc_id}|${c.locator}`, jobPath(`/source?${q}`));
 }
 
 function policyLookup(ref) {
@@ -729,7 +891,10 @@ function citeButtons(host, citations) {
       return seen.has(k) ? false : seen.add(k);
     })
     .map((c) =>
-      whyButton(host, `src|${c.doc_id}|${c.locator}`, () => sourceWhy(c), { class: "cite", title: "Show the source text" }, citeLabel(c)),
+      // A governance provision is cited by reference; it is not a line in the package.
+      FRAMEWORKS[c.doc_id]
+        ? el("span", { class: "cite provision", title: "A governance provision" }, `${FRAMEWORKS[c.doc_id]} ${c.locator}`)
+        : whyButton(host, `src|${c.doc_id}|${c.locator}`, () => sourceWhy(c), { class: "cite", title: "Show the source text" }, citeLabel(c)),
     );
 }
 
@@ -909,6 +1074,120 @@ function renderMemo(memo) {
   );
 }
 
+// Model documentation review --------------------------------------------------------------
+
+function checklistItem(itemId) {
+  const items = (state.checklist && state.checklist.items) || [];
+  return items.find((i) => i.item_id === itemId) || null;
+}
+
+function renderReportSummary(job, report) {
+  const c = report.completeness || {};
+  const status = DOC_STATUS[report.documentation_status] || { label: report.documentation_status || "Not assessed", tone: "" };
+  const weak = (report.assessments || []).filter((a) => a.adequacy === "weak").length;
+  const gaps = [...(c.empty || []), ...(c.missing || [])];
+  const critical = c.critical_gaps || [];
+  return el(
+    "div",
+    { class: "card summary" },
+    el(
+      "div",
+      {},
+      el("h2", {}, job.status === "approved" ? "Documentation status, findings accepted by a model validator" : "Documentation status (draft)"),
+      el("p", { class: "recommendation" }, el("span", { class: `pill ${status.tone}` }, status.label)),
+      el("p", { class: "loan" }, `Checklist ${report.checklist_version}: ${c.present ?? "–"} of ${c.total ?? "–"} items present`),
+      critical.length
+        ? el("p", { class: "error" }, `Critical items missing or empty: ${critical.map((id) => `${id}${checklistItem(id) ? ` (${checklistItem(id).title})` : ""}`).join(", ")}`)
+        : null,
+      el("p", { class: "disclaimer" }, report.disclaimer),
+    ),
+    el(
+      "div",
+      { class: "counts", "aria-label": "Checklist summary" },
+      el("div", { class: "count" }, el("b", {}, String(critical.length)), el("span", { class: `pill ${critical.length ? "bad" : "good"}` }, "critical gaps")),
+      el("div", { class: "count" }, el("b", {}, String(gaps.length)), el("span", { class: `pill ${gaps.length ? "warn" : "good"}` }, gaps.length === 1 ? "gap" : "gaps")),
+      el("div", { class: "count" }, el("b", {}, String(weak)), el("span", { class: `pill ${weak ? "warn" : "good"}` }, "weak sections")),
+      el("div", { class: "count" }, el("b", {}, String(c.present ?? 0)), el("span", { class: "pill good" }, "sections present")),
+    ),
+  );
+}
+
+// One row per checklist item: found by code, judged by the model, each with its sources.
+function renderChecklist(report) {
+  const assessed = new Map((report.assessments || []).map((a) => [a.item_id, a]));
+  return el(
+    "section",
+    { class: "card" },
+    el("h2", {}, "Checklist"),
+    el(
+      "p",
+      { class: "muted" },
+      "Code finds each required section in the documentation; an AI then judges whether each present section is adequate. Click a source to read the exact line.",
+    ),
+    el(
+      "ul",
+      { class: "findings" },
+      (report.checks || []).map((check) => {
+        const item = checklistItem(check.item_id);
+        const a = assessed.get(check.item_id);
+        const outcome = SECTION_OUTCOME[check.outcome] || { label: check.outcome, tone: "" };
+        const li = el("li", { class: "finding" });
+        const where =
+          check.outcome === "missing"
+            ? "Not found in the documentation."
+            : `${docLabel(check.doc_id)}, “${check.heading}”, lines ${check.first_line}–${check.last_line}`;
+        li.append(
+          el("span", { class: `pill ${outcome.tone}` }, outcome.label),
+          el(
+            "div",
+            {},
+            el(
+              "div",
+              {},
+              `${check.item_id} · ${item ? item.title : ""}`,
+              check.critical ? el("span", { class: "pill bad tag" }, "critical") : null,
+              a ? el("span", { class: `pill ${a.adequacy === "weak" ? "warn" : "good"} tag` }, a.adequacy === "weak" ? "Weak" : "Adequate") : null,
+            ),
+            a ? el("div", {}, a.reason) : null,
+            el("div", { class: "finding-ref" }, where, " ", ...(a ? citeButtons(li, a.citations || []) : [])),
+            item ? el("div", { class: "finding-ref" }, `Expects: ${item.expects}`) : null,
+          ),
+        );
+        return li;
+      }),
+    ),
+  );
+}
+
+function renderReport(report) {
+  const provisions = report.provisions_status && report.provisions_status !== "attached"
+    ? el("p", { class: "muted" }, `Governance provisions were not looked up here (${report.provisions_status.replace(/^not_evaluated: /, "")}); the provisions cited below come from the checklist.`)
+    : null;
+  return el(
+    "section",
+    { class: "card" },
+    el("h2", {}, "Draft findings report"),
+    el("p", { class: "muted" }, "Each finding cites the documentation lines or the governance provisions behind it. Click a document source to read the exact line."),
+    provisions,
+    (report.sections || []).map((section) =>
+      el(
+        "div",
+        { class: "memo-section" },
+        el("h3", {}, section.heading),
+        el(
+          "ul",
+          { class: "claims" },
+          section.claims.map((claim) => {
+            const li = el("li", {}, claim.text);
+            li.append(...citeButtons(li, claim.citations));
+            return li;
+          }),
+        ),
+      ),
+    ),
+  );
+}
+
 function renderRatios(memo) {
   const ratios = memo.ratios || [];
   const slot = el("div", { class: "why-slot" });
@@ -1004,7 +1283,7 @@ function renderGuardrails(job, memo) {
     el(
       "p",
       { class: "muted" },
-      "Automatic checks on the borrower's documents and on the draft. ",
+      `Automatic checks on ${ui().documents} and on the draft. `,
       skipped
         ? `${skipped} could not run here, so they are marked “Not checked”, never “Passed”. `
         : "",
@@ -1024,7 +1303,7 @@ function renderGuardrails(job, memo) {
           el(
             "div",
             {},
-            el("div", {}, GUARDRAIL_LABEL[g.control] || g.control),
+            el("div", {}, ui().guardrails[g.control] || GUARDRAIL_LABEL[g.control] || g.control),
             el(
               "div",
               { class: "finding-ref" },
@@ -1060,7 +1339,18 @@ function renderAudit(job) {
       " ",
       verified
         ? `All ${e.chain.events} entries link up; none were changed or removed.`
-        : `The chain breaks at entry ${e.chain.first_broken_seq}.`,
+        : e.chain.reason
+          ? `The check failed: ${e.chain.reason}.`
+          : `The chain breaks at entry ${e.chain.first_broken_seq}.`,
+    ),
+    el(
+      "p",
+      { class: "muted" },
+      e.chain.sealed === "verified"
+        ? "Each entry carries a seal that only the platform can make, so the record cannot have been rewritten and re-linked."
+        : e.chain.sealed === "broken"
+          ? "A seal does not match: the record was rewritten after it was written."
+          : "Seals not checked: this environment has no seal key, or the record is older than seals.",
     ),
     el("p", { class: "muted" }, `Requested by ${e.submitter}.`),
     el(
@@ -1068,7 +1358,7 @@ function renderAudit(job) {
       { class: "timeline" },
       e.events.map((ev) => {
         const p = ev.payload || {};
-        let label = EVENT_LABEL[ev.type] || ev.type;
+        let label = words(EVENT_LABEL[ev.type] || ev.type);
         if (p.node) label += `: ${STEP_LABEL[p.node] || p.node}`;
         if (ev.type === "review_submitted") label += `: ${p.decision}${p.comments ? ` (“${p.comments}”)` : ""}`;
         if (ev.type === "model_call" && p.attempt > 1) label += ` (attempt ${p.attempt})`;
@@ -1076,12 +1366,20 @@ function renderAudit(job) {
         if (ev.type === "guardrail_checked") {
           const o = GUARDRAIL_OUTCOME[p.outcome] || { label: p.outcome };
           const did = { redacted: "masked", quarantined: "quarantined, job stopped" }[p.action];
-          label = `${EVENT_LABEL[ev.type]}: ${GUARDRAIL_LABEL[p.control] || p.control}, ${did || o.label.toLowerCase()}`;
+          label = `${EVENT_LABEL[ev.type]}: ${ui().guardrails[p.control] || GUARDRAIL_LABEL[p.control] || p.control}, ${did || o.label.toLowerCase()}`;
         }
         return el("li", {}, el("time", { datetime: ev.at }, clock(ev.at)), el("span", {}, label), el("span", { class: "actor" }, ev.actor));
       }),
     ),
   );
+  if (e.provisions_status) {
+    card.append(el("h3", { class: "group-title" }, "Governance provisions for the gaps (for information only)"));
+    if (!e.provisions || !e.provisions.length) {
+      card.append(el("p", { class: "muted" }, e.provisions_status === "attached" ? "No provisions were returned." : `Not looked up: ${e.provisions_status.replace(/^not_evaluated: /, "")}.`));
+    } else {
+      card.append(el("ul", { class: "guidance" }, e.provisions.map((p) => el("li", {}, el("div", {}, `${p.item_id}: ${p.citation}`)))));
+    }
+  }
   const g = e.related_guidance;
   if (g) {
     card.append(el("h3", { class: "group-title" }, "Related governance guidance (for information only)"));
@@ -1103,7 +1401,7 @@ function renderAudit(job) {
 async function loadEvidence() {
   state.evidenceError = null;
   try {
-    state.evidence = await api("GET", `/v1/memos/${encodeURIComponent(state.selectedId)}/evidence`);
+    state.evidence = await api("GET", jobPath("/evidence"));
   } catch (error) {
     state.evidenceError = explain(error);
   }
@@ -1118,9 +1416,9 @@ const DASHBOARD_TITLE = {
   auditor: "Audit overview",
 };
 const DASHBOARD_HINT = {
-  submitter: "Request a memo, or pick one to follow its progress.",
-  reviewer: "Memos with high-severity risk come first. Pick one to read the draft and decide.",
-  auditor: "Pick a memo to read it and its audit trail.",
+  submitter: "Request a {noun}, or pick one to follow its progress.",
+  reviewer: "{attention} Pick one to read the draft and decide.",
+  auditor: "Pick a {noun} to read it and its audit trail.",
 };
 
 // What the overview shows, ignoring the clock, so polling re-renders only on a change.
@@ -1136,7 +1434,10 @@ function boardSignature(board) {
 async function loadDashboard() {
   const before = state.dashboardError || boardSignature(state.dashboard);
   try {
-    state.dashboard = await api("GET", "/v1/dashboard");
+    const app = state.app;
+    const board = await api("GET", `/v1/dashboard?app_id=${encodeURIComponent(app.app_id)}`);
+    if (app !== state.app) return;
+    state.dashboard = board;
     state.dashboardError = null;
   } catch (error) {
     if (error.status === 401) return signOut();
@@ -1186,7 +1487,7 @@ function renderDashboard() {
     "div",
     { class: "card" },
     el("h1", {}, DASHBOARD_TITLE[role] || "Overview"),
-    el("p", { class: "sub" }, DASHBOARD_HINT[role] || ""),
+    el("p", { class: "sub" }, words(DASHBOARD_HINT[role] || "").replace("{attention}", ui().attentionHint)),
   );
   if (state.dashboardError) return [head, el("div", { class: "notice bad" }, state.dashboardError)];
   if (!board) return [head, el("div", { class: "card placeholder" }, el("span", { class: "spinner" }), "Loading…")];
@@ -1205,7 +1506,7 @@ function renderDashboard() {
   head.append(tiles);
   const scanned =
     board.jobs_considered >= board.scan_limit
-      ? el("p", { class: "muted small" }, `Based on the ${board.scan_limit} most recently updated memos.`)
+      ? el("p", { class: "muted small" }, words(`Based on the ${board.scan_limit} most recently updated {noun}s.`))
       : null;
   if (scanned) head.append(scanned);
   const sections = board.sections.map((s) =>

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Axiom Memo Review</title>
+  <title>Axiom Review</title>
   <link rel="icon" type="image/svg+xml" href="/review/assets/axiom-mark.svg">
   <link rel="stylesheet" href="/review/assets/review.css">
   <script src="/review/assets/review.js" defer></script>
@@ -12,7 +12,7 @@
   <header class="topbar">
     <div class="brand">
       <img class="brand-mark" src="/review/assets/axiom-mark.svg" alt="" width="30" height="30">
-      <span>Axiom <span class="muted">· credit memo review</span></span>
+      <span>Axiom <span id="brand-app" class="muted">· credit memo review</span></span>
     </div>
     <div id="who" class="who" hidden>
       <span id="who-label"></span>
@@ -30,6 +30,8 @@
         <li><strong>Credit officer</strong> reviews a draft and approves, rejects or asks for changes.</li>
         <li><strong>Auditor</strong> reads the record of who did what.</li>
       </ul>
+      <p class="muted small">The same keys open model documentation review, where the roles
+        are model owner, model validator and auditor.</p>
       <label for="key-input">Access key</label>
       <input id="key-input" type="password" spellcheck="false" autocomplete="off" required>
       <p id="sign-in-error" class="error" role="alert" hidden></p>
@@ -51,9 +53,10 @@
 
   <main id="app" class="layout" hidden>
     <aside class="sidebar">
+      <nav id="apps" class="card app-switch" aria-label="Apps" hidden></nav>
       <section id="request" class="card" hidden>
-        <h2>Request a memo</h2>
-        <label for="package-select">Borrower</label>
+        <h2 id="request-title">Request a memo</h2>
+        <label id="package-label" for="package-select">Borrower</label>
         <select id="package-select"></select>
         <button id="request-button" class="primary" type="button">Request draft memo</button>
         <p id="request-error" class="error" role="alert" hidden></p>
