@@ -30,15 +30,19 @@ from axiom.webhooks.models import (
 from axiom.webhooks.signing import HEADER, webhook_secret
 
 MAX_PER_PRINCIPAL = 5
+URL_PATTERN = r"^https://[!\"$-?A-~]+$"
 ANY_ROLE = ("submitter", "reviewer", "auditor")
 
 
 class WebhookRequest(BaseModel):
     url: str = Field(
         max_length=MAX_URL,
-        pattern=r"^https://[^\s@#]+$",
-        description="An https URL, with no credentials or fragment, on a host this "
-        "environment allows",
+        # Printable ASCII without '@' or '#', spelled out: '\s' means different things to
+        # JSON Schema (ECMAScript) and to the server's regex engine (U+0085, for one), so a
+        # URL could be valid by the published schema and still refused.
+        pattern=URL_PATTERN,
+        description="An https URL in printable ASCII (a non-ASCII host in punycode), with no "
+        "credentials or fragment, on a host this environment allows",
     )
     events: list[NotifyStatus] = Field(
         default_factory=lambda: list(NOTIFY_STATUSES),

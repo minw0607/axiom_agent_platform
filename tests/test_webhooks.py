@@ -365,3 +365,31 @@ def test_a_failed_job_is_announced_too(client: TestClient, store: InMemoryJobSto
     asyncio.run(store.fail_stale(timedelta(0), "worker_lost"))
     [d] = store.deliveries.values()
     assert d.job_id == job_id and d.status == "failed"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://a\u0085b",  # NEL: whitespace to Python's regex, not to ECMAScript's
+        "https://a\u00a0b",
+        "https://hooks.example.com/ x",
+        "https://u@hooks.example.com/",
+        "https://hooks.example.com/#x",
+        "https://hööks.example.com/",
+    ],
+)
+def test_the_url_rule_reads_the_same_in_the_schema_and_the_server(
+    client: TestClient, url: str
+) -> None:
+    # Found by Schemathesis in CI: a URL valid by the published pattern was refused. The
+    # pattern is plain ASCII ranges, which every regex dialect reads alike, and these are
+    # all refused by the schema (422), never accepted by it and refused by policy.
+    import re
+
+    from axiom.api.webhooks import URL_PATTERN
+
+    assert URL_PATTERN.isascii() and "\\s" not in URL_PATTERN and "\\w" not in URL_PATTERN
+    assert re.match(URL_PATTERN, url) is None
+    r = register(client, url=url)
+    assert r.status_code == 422 and r.json()["type"].endswith("#invalid-request")
+    assert register(client, url="https://hooks.example.com/a?b=1&c=%20").status_code == 201
