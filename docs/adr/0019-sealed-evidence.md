@@ -1,0 +1,42 @@
+# ADR 0019: Sealed evidence chains and a completeness check
+
+**Status:** Accepted (Dec 1, 2026). Strengthens threat [T-10](../threat-model.md) (evidence log tampering or gaps).
+
+## Context
+
+Each job's evidence is a SHA-256 hash chain, and Postgres triggers refuse UPDATE, DELETE and TRUNCATE on the table. A hash chain proves a record unchanged only to someone who could not have recomputed it, and two gaps remained:
+
+- **Rewrite and re-link.** Anyone who can write to the database (an owner who drops the trigger, a restored backup, a compromised migration) can change an event and recompute every later hash. The chain then verifies.
+- **Cut short.** Removing events from the end leaves a chain that still links. The engineering log recorded this in week 4: completeness depended on the terminal event being present, and nothing checked that it was.
+
+## Decision
+
+**Seal every event.** Each event carries `seal = HMAC-SHA256(EVIDENCE_SEAL_KEY, hash)`. The hash already covers the event's content and the previous hash, so the seal covers the whole chain up to that event. The key is held by the API and the worker, which write events, and by nothing else: not the database, the tool gateway or the MCP services. Someone who can rewrite the table but does not hold the key cannot make a seal that verifies.
+
+**Check that the chain is complete for the job's status.** A queued job's chain must end with `job_submitted`, a job awaiting review with `job_awaiting_review`, a job a reviewer has decided with `review_submitted`, and an approved, rejected or failed job with its own terminal event. A running job may end on any event. A chain cut short, with the job's status left as it was, fails.
+
+**Fail closed in the report.** The chain check (`chain` in every evidence bundle) reports:
+
+| Field | Meaning |
+|---|---|
+| `verified` | True only when every link holds, no seal is broken, and the chain is complete for the job's status |
+| `sealed` | `verified`, `broken`, or `not_evaluated`: no key in this environment, or the job's events predate seals. Never a pass by default |
+| `complete` | Whether the last event matches the status; null for a running job |
+| `reason` | What failed, in words, for the auditor overview and the review page |
+
+**Where the key comes from.** The keyless demo generates it with the other demo secrets, and each install gets its own. Terraform generates it into Key Vault and gives it to the API and worker only. A value in `.env` wins.
+
+## Options considered
+
+| Option | Why not, or not yet |
+|---|---|
+| A separate database role for the worker | Still planned. It stops an application bug from changing rows, but not a database owner, and it cannot detect a change after the fact |
+| Asymmetric signatures (Ed25519) | Would let auditors verify without the key. HMAC is enough while only the API verifies, and needs no new dependency. Revisit if bundles are verified outside the platform |
+| Anchoring chain heads outside the database (WORM storage, a transparency log) | The only defence against someone who rolls back both the events and the job's status to an earlier consistent state. Recorded as the next step, not built |
+
+## Consequences
+
+- **The key must stay the same.** Events sealed under an old key report `broken` under a new one. Rotation would need a key ID on each seal; not built.
+- **Residual risk:** someone with database write access can still cut a chain back to an earlier event and set the job's status to match it (for example, an approved job back to awaiting review). The seals on the remaining events are genuine. Anchoring chain heads outside the database (above) would close this.
+- **Jobs from before seals** read as `not_evaluated`, not as broken, so an upgrade does not flag every old job.
+- **The evidence bundle gains three fields.** The change is additive; the contract tests cover it.

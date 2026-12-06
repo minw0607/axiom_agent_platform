@@ -142,3 +142,16 @@ def test_the_list_filters_by_status_and_shows_the_draft_recommendation(
 @pytest.mark.parametrize("query", ["status=bogus", "limit=0", "limit=201"])
 def test_bad_list_queries_are_rejected(client: TestClient, query: str) -> None:
     assert client.get(f"/v1/memos?{query}", headers=headers("reviewer")).status_code == 422
+
+
+def test_the_page_knows_every_enabled_app_and_uses_the_generic_routes() -> None:
+    # ADR 0016: the page reaches jobs through /v1/apps/{app_id}/jobs, and each enabled app
+    # needs its catalog path and words in APP_UI, or switching to it would break.
+    from axiom.core.registry import enabled_apps
+
+    js = (Path(REVIEW_PAGE) / "review.js").read_text()
+    configured = set(re.findall(r"^  (\w+): \{\n    brand:", js, flags=re.M))
+    assert configured == set(enabled_apps())
+    assert "/v1/memos" not in js
+    # The model documentation review must never read as approval of a model.
+    assert 'approvedLabel: "Findings accepted"' in js

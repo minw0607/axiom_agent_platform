@@ -21,6 +21,7 @@ from axiom.router.adapters import (
     RecordedAdapter,
     save_recording,
 )
+from axiom.router.budget import current_budget
 from axiom.router.types import (
     FailClosed,
     ModelAdapter,
@@ -129,6 +130,9 @@ class ModelRouter:
 
     async def complete(self, request: ModelRequest) -> tuple[ModelResponse, RoutingDecision]:
         candidates, reason = self._candidates(request)
+        budget = current_budget()
+        if budget is not None:
+            budget.check()
         errors: list[str] = []
         for index, alias in enumerate(candidates):
             adapter: ModelAdapter
@@ -161,6 +165,8 @@ class ModelRouter:
                 span.set_attribute("gen_ai.usage.input_tokens", response.input_tokens)
                 span.set_attribute("gen_ai.usage.output_tokens", response.output_tokens)
                 span.set_attribute("axiom.response.origin", response.origin)
+            if budget is not None:
+                budget.spend(response.input_tokens + response.output_tokens)
             if self.record and response.origin == "live":
                 save_recording(self.recordings_dir, request, response, origin="recorded")
             decision = RoutingDecision(

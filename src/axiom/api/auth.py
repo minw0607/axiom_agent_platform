@@ -10,6 +10,7 @@ from fastapi import Request, Security
 from fastapi.security import APIKeyHeader
 
 from axiom.api.errors import Problem
+from axiom.api.ratelimit import RateLimits
 from axiom.settings import Settings
 
 Role = Literal["submitter", "reviewer", "auditor"]
@@ -58,6 +59,18 @@ def require(*roles: Role):  # type: ignore[no-untyped-def]
     def dependency(request: Request, key: str | None = Security(API_KEY)) -> Principal:
         settings: Settings = request.app.state.settings
         principal = authenticate(settings, key)
+        # Counted after authentication, so only real keys have buckets, and before the role
+        # check, so a key probing routes it may not use spends its allowance too.
+        limits: RateLimits = request.app.state.rate_limits
+        wait = limits.check(request.method, f"{principal.role}:{principal.name}")
+        if wait is not None:
+            raise Problem(
+                429,
+                "rate-limited",
+                "Too many requests for this key",
+                f"Retry after {wait} seconds.",
+                headers={"Retry-After": str(wait)},
+            )
         if principal.role not in roles:
             raise Problem(403, "forbidden", "This key's role cannot perform this action")
         return principal

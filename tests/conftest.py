@@ -18,7 +18,14 @@ from axiom.settings import Settings
 # Tests replay scripted recordings (built from ground truth), so their results never depend on
 # a model's judgment. The demo replays the live recordings in data/recorded/.
 SCRIPTED_RECORDINGS = Path(__file__).parent / "fixtures" / "recorded"
-SETTINGS = replace(Settings.from_env(), recordings_override=SCRIPTED_RECORDINGS)
+# Rate limits are off here, so tests that make many requests with one key are not throttled;
+# tests/test_rate_limits.py switches them on.
+SETTINGS = replace(
+    Settings.from_env(),
+    recordings_override=SCRIPTED_RECORDINGS,
+    rate_limit_writes=None,
+    rate_limit_reads=None,
+)
 
 
 def demo_context() -> AgentContext:

@@ -11,12 +11,13 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Query, Request, Response
 from fastapi.dependencies.models import Dependant
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from axiom import __version__
 from axiom.api.auth import Principal, require
@@ -26,7 +27,9 @@ from axiom.api.jobs import (
     demo_ready,
     job_routes,
 )
+from axiom.api.ratelimit import RateLimits
 from axiom.api.schemas import AppOut, Health, Me, Readiness
+from axiom.api.webhooks import webhook_routes
 from axiom.core.registry import enabled_apps
 from axiom.jobs.store import InMemoryJobStore, JobStore, PostgresJobStore
 from axiom.jobs.worker import run_worker
@@ -71,11 +74,58 @@ def reject_unknown_query(request: Request) -> None:
         )
 
 
+def _too_large(path: str) -> Response:
+    return problem_response(
+        413,
+        "payload-too-large",
+        "The request body is too large",
+        f"The limit is {MAX_BODY_BYTES} bytes.",
+        path,
+    )
+
+
+class ChunkedBodyLimit:
+    """The size limit for a body sent without Content-Length (chunked transfer encoding).
+
+    The http middleware below refuses an oversized Content-Length before reading anything.
+    A chunked body has none, so this reads it up to the limit, refuses it past the limit,
+    and otherwise hands the buffered body on unchanged."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or any(k == b"content-length" for k, _ in scope["headers"]):
+            await self.app(scope, receive, send)
+            return
+        messages: list[Message] = []
+        size = 0
+        while True:
+            message = await receive()
+            messages.append(message)
+            if message["type"] != "http.request":
+                break
+            size += len(message.get("body", b""))
+            if size > MAX_BODY_BYTES:
+                await _too_large(scope["path"])(scope, receive, send)
+                return
+            if not message.get("more_body", False):
+                break
+        replay = iter(messages)
+
+        async def buffered() -> Message:
+            return next(replay, None) or await receive()
+
+        await self.app(scope, buffered, send)
+
+
 def create_app(settings: Settings | None = None, store: JobStore | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     if store is None:
         store = (
-            PostgresJobStore(settings.database_url) if settings.database_url else InMemoryJobStore()
+            PostgresJobStore(settings.database_url, settings.evidence_seal_key)
+            if settings.database_url
+            else InMemoryJobStore(settings.evidence_seal_key)
         )
 
     @contextlib.asynccontextmanager
@@ -100,6 +150,7 @@ def create_app(settings: Settings | None = None, store: JobStore | None = None) 
     )
     app.state.settings = settings
     app.state.store = store
+    app.state.rate_limits = RateLimits.from_settings(settings)
     install_error_handlers(app)
 
     @app.middleware("http")
@@ -108,17 +159,13 @@ def create_app(settings: Settings | None = None, store: JobStore | None = None) 
     ) -> Response:
         length = request.headers.get("content-length")
         if length is not None and (not length.isdigit() or int(length) > MAX_BODY_BYTES):
-            return problem_response(
-                413,
-                "payload-too-large",
-                "The request body is too large",
-                f"The limit is {MAX_BODY_BYTES} bytes.",
-                request.url.path,
-            )
+            return _too_large(request.url.path)
         response = await call_next(request)
         if request.url.path.startswith("/review"):
             response.headers.update(REVIEW_PAGE_HEADERS)
         return response
+
+    app.add_middleware(ChunkedBodyLimit)
 
     @app.get("/", include_in_schema=False)
     async def home() -> RedirectResponse:
@@ -154,7 +201,10 @@ def create_app(settings: Settings | None = None, store: JobStore | None = None) 
     async def list_apps(
         principal: Annotated[Principal, Depends(require("submitter", "reviewer", "auditor"))],
     ) -> list[AppOut]:
-        return [AppOut(app_id=a.app_id, title=a.title, roles=dict(a.roles)) for a in apps.values()]
+        return [
+            AppOut(app_id=a.app_id, title=a.title, noun=a.noun, roles=dict(a.roles))
+            for a in apps.values()
+        ]
 
     build_openapi = app.openapi
 
@@ -175,6 +225,16 @@ def create_app(settings: Settings | None = None, store: JobStore | None = None) 
             if ids:
                 body = spec["components"]["schemas"][a.request_model.__name__]
                 body["properties"]["package_id"]["enum"] = ids
+        # The dashboard's and a webhook's app_id take only an enabled app.
+        hook = spec["components"]["schemas"]["WebhookRequest"]["properties"]["app_id"]
+        for variant in hook.get("anyOf", [hook]):
+            if variant.get("type") == "string":
+                variant["enum"] = list(apps)
+        for param in spec["paths"]["/v1/dashboard"]["get"].get("parameters", []):
+            if param["name"] == "app_id":
+                for variant in param["schema"].get("anyOf", [param["schema"]]):
+                    if variant.get("type") == "string":
+                        variant["enum"] = list(apps)
         return spec
 
     app.openapi = openapi  # type: ignore[method-assign]
@@ -201,14 +261,24 @@ def create_app(settings: Settings | None = None, store: JobStore | None = None) 
         response_model=Dashboard,
         tags=["memos"],
         summary="A summary for the signed-in role",
-        description="Relationship managers see their own requests; credit officers the review "
-        "queue, riskiest first; auditors integrity checks, failures and decisions.",
-        responses=problems(401),
+        description="Submitters see their own requests; reviewers the review queue, the jobs "
+        "that need attention first; auditors integrity checks, failures and decisions. With "
+        "app_id, one app's jobs in its own words; without it, every job.",
+        responses=problems(401, 422),
     )
     async def dashboard(
         principal: Annotated[Principal, Depends(require("submitter", "reviewer", "auditor"))],
+        app_id: Annotated[str | None, Query(max_length=64)] = None,
     ) -> Dashboard:
-        return await build_dashboard(store, principal)
+        if app_id is not None and app_id not in apps:
+            raise RequestValidationError(
+                [{"loc": ("query", "app_id"), "msg": "Not an enabled app", "type": "enum"}]
+            )
+        return await build_dashboard(
+            store, principal, seal_key=settings.evidence_seal_key, app_id=app_id
+        )
+
+    app.include_router(webhook_routes(settings, store))
 
     for a in apps.values():
         # Each app's routes, then its route from before ADR 0016, then its other routes.

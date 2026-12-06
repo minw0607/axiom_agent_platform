@@ -63,6 +63,7 @@ def test_apps_are_listed_with_their_role_names(client: TestClient) -> None:
         {
             "app_id": "credit_memo",
             "title": "Credit memo",
+            "noun": "memo",
             "roles": {
                 "submitter": "Relationship manager",
                 "reviewer": "Credit officer",
@@ -72,6 +73,7 @@ def test_apps_are_listed_with_their_role_names(client: TestClient) -> None:
         {
             "app_id": "model_review",
             "title": "Model documentation review",
+            "noun": "report",
             "roles": {
                 "submitter": "Model owner",
                 "reviewer": "Model validator",

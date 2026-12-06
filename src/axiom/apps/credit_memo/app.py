@@ -19,6 +19,7 @@ from axiom.apps.credit_memo.explain import PolicyClause, policy_clause
 from axiom.apps.credit_memo.graph import (
     APP_ID,
     MemoState,
+    build_workflow,
     paused_for_review,
     resume_workflow,
     run_workflow,
@@ -35,6 +36,7 @@ from axiom.apps.credit_memo.schemas import (
 from axiom.apps.credit_memo.tools.policy import load_policy
 from axiom.core.app import Role
 from axiom.core.types import MAX_HUMAN_REVISIONS, ReviewDecision
+from axiom.core.workflow import checkpointed_state
 from axiom.evidence.log import ChainCheck, EvidenceEvent
 from axiom.jobs.store import JobRecord
 from axiom.mcp_clients.client import GatewayClient, MCPToolClient
@@ -144,6 +146,8 @@ class CreditMemoApp:
     app_id = APP_ID
     title = "Credit memo"
     noun = "memo"
+    attention_label = "high-severity risk"
+    attention_detail = "High-severity risk flags or policy findings"
     max_revisions = MAX_HUMAN_REVISIONS
     state_modules = (domain,)
     request_model = MemoRequest
@@ -206,6 +210,11 @@ class CreditMemoApp:
     ) -> MemoState:
         return await resume_workflow(ctx, job_id, review, checkpointer)
 
+    async def snapshot(
+        self, ctx: Any, job_id: str, checkpointer: BaseCheckpointSaver[Any]
+    ) -> Mapping[str, Any] | None:
+        return await checkpointed_state(build_workflow(ctx, checkpointer), job_id)
+
     def paused_for_review(self, state: Mapping[str, Any]) -> bool:
         return paused_for_review(state)  # type: ignore[arg-type]
 
@@ -214,6 +223,16 @@ class CreditMemoApp:
 
     def node_details(self, node: str, result: Mapping[str, Any]) -> dict[str, Any]:
         return node_details(node, result)
+
+    def attention(self, result: Mapping[str, Any]) -> list[str]:
+        """High-severity risk flags and triggered high-severity policy findings."""
+        flags = [f["code"] for f in result.get("risk_flags", []) if f.get("severity") == "high"]
+        findings = [
+            f["rule_id"]
+            for f in result.get("findings", [])
+            if f.get("outcome") == "triggered" and f.get("severity") == "high"
+        ]
+        return list(dict.fromkeys(flags + findings))
 
     def to_public(self, job: JobRecord) -> MemoJob:
         return to_public(job)

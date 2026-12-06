@@ -27,6 +27,8 @@ def _keys(name: str) -> dict[str, str]:
         principal, sep, key = item.partition(":")
         if not sep or not principal or not key:
             raise ValueError(f"{name} entries must look like 'name:key'")
+        if key in out:
+            raise ValueError(f"{name}: a key is listed twice")
         out[key] = principal
     return out
 
@@ -53,6 +55,18 @@ def _cap(value: str) -> int | None:
     return cap
 
 
+def _limit(name: str, default: str) -> int | None:
+    """A limit read from the environment: a whole number of at least 1, the default when
+    unset, or None when set empty (the limit is off)."""
+    value = os.environ.get(name, default)
+    if not value.strip():
+        return None
+    limit = int(value)
+    if limit < 1:
+        raise ValueError(f"{name} must be at least 1, or empty to switch the limit off")
+    return limit
+
+
 @dataclass(frozen=True)
 class Settings:
     mode: str = "demo"
@@ -73,6 +87,32 @@ class Settings:
     recordings_override: Path | None = None
     # New jobs allowed per UTC day across all submitters (the public demo); None means no cap.
     daily_job_cap: int | None = None
+    # Requests a minute per API key (threat model T-09); None switches a limit off. Writes
+    # are submissions and reviews; reads are everything else.
+    rate_limit_writes: int | None = None
+    rate_limit_reads: int | None = None
+    # Seconds one segment of a job (a run up to review, or a resume) may take before it fails
+    # with job_timeout; a running job older than this plus a grace period is one whose worker
+    # died, and fails with worker_lost (ADR 0018). None switches both off.
+    job_timeout_seconds: float | None = None
+    # Model tokens (input plus output) one job may use across all its segments before it
+    # fails with token_cap_reached (ADR 0018). None switches the cap off.
+    job_token_cap: int | None = None
+    # Seals each evidence event with an HMAC (ADR 0019). Held by the API and the worker,
+    # never by the database. None leaves seals not_evaluated.
+    evidence_seal_key: str | None = None
+    # Hosts a webhook may point at (ADR 0020), lower case. Empty: webhooks are off.
+    webhook_hosts: frozenset[str] = frozenset()
+
+    def __post_init__(self) -> None:
+        # A key under two roles would get whichever role is checked first, so a reviewer key
+        # pasted into the submitter list would quietly change who someone is. Refuse to start.
+        roles = (self.submitter_keys, self.reviewer_keys, self.auditor_keys)
+        seen: set[str] = set()
+        for keys in roles:
+            if seen & keys.keys():
+                raise ValueError("An API key is listed under more than one role")
+            seen |= keys.keys()
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -97,6 +137,16 @@ class Settings:
             if os.environ.get("AXIOM_RECORDINGS_DIR")
             else None,
             daily_job_cap=_cap(os.environ.get("AXIOM_DAILY_JOB_CAP", "")),
+            rate_limit_writes=_limit("AXIOM_RATE_LIMIT_WRITES_PER_MINUTE", "60"),
+            rate_limit_reads=_limit("AXIOM_RATE_LIMIT_READS_PER_MINUTE", "600"),
+            job_timeout_seconds=_limit("AXIOM_JOB_TIMEOUT_SECONDS", "900"),
+            job_token_cap=_limit("AXIOM_JOB_TOKEN_CAP", "150000"),
+            evidence_seal_key=os.environ.get("EVIDENCE_SEAL_KEY") or None,
+            webhook_hosts=frozenset(
+                h.strip().lower().rstrip(".")
+                for h in os.environ.get("AXIOM_WEBHOOK_HOSTS", "").split(",")
+                if h.strip()
+            ),
         )
 
     @property
