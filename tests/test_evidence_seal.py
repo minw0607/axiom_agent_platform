@@ -95,6 +95,47 @@ def test_a_chain_from_before_seals_is_not_evaluated() -> None:
     assert check.verified and check.sealed == "not_evaluated"
 
 
+def test_a_chain_with_every_seal_stripped_breaks_when_seals_are_required() -> None:
+    """Rewrite an event, recompute the hashes and remove every seal. Without knowing that
+    seals are required, that reads as a chain from before seals; with it, it breaks."""
+    events = _events()
+    forged = _rehash(
+        [events[0], events[1].model_copy(update={"payload": {"node": "forged"}}), events[2]]
+    )
+    stripped = [e.model_copy(update={"seal": None}) for e in forged]
+    assert verify_chain(stripped, KEY).sealed == "not_evaluated"  # the gap this closes
+    check = verify_chain(stripped, KEY, seals_required=True)
+    assert not check.verified and check.sealed == "broken"
+    assert check.first_broken_seq == 1
+    assert "has no seal" in (check.reason or "")
+
+
+def test_a_sealed_chain_passes_when_seals_are_required() -> None:
+    check = verify_chain(_events(), KEY, seals_required=True)
+    assert check.verified and check.sealed == "verified"
+
+
+def test_requiring_seals_without_a_key_still_does_not_evaluate_them() -> None:
+    check = verify_chain(_events(key=None), None, seals_required=True)
+    assert check.verified and check.sealed == "not_evaluated"
+
+
+def test_an_empty_chain_is_never_called_sealed() -> None:
+    assert verify_chain([], KEY, seals_required=True).sealed == "not_evaluated"
+
+
+def test_seals_are_required_unless_switched_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    from axiom.settings import Settings
+
+    monkeypatch.delenv("EVIDENCE_SEALS_REQUIRED", raising=False)
+    assert Settings.from_env().evidence_seals_required
+    monkeypatch.setenv("EVIDENCE_SEALS_REQUIRED", "")  # what compose passes when unset
+    assert Settings.from_env().evidence_seals_required
+    for off in ("0", "false", "No"):
+        monkeypatch.setenv("EVIDENCE_SEALS_REQUIRED", off)
+        assert not Settings.from_env().evidence_seals_required
+
+
 @pytest.mark.parametrize(
     ("status", "complete"),
     [("queued", False), ("approved", False), ("running", None), ("revising", False)],
@@ -181,3 +222,33 @@ def test_the_auditor_dashboard_lists_a_broken_seal(
     r = client.get("/v1/dashboard", headers={"X-API-Key": KEYS["auditor"]})
     text = str(r.json())
     assert job_id in text and "seal" in text
+
+
+def _strip_and_forge(store: InMemoryJobStore, job_id: str) -> None:
+    events = store.evidence[job_id]
+    events[1] = events[1].model_copy(update={"actor": "someone-else"})
+    store.evidence[job_id] = [e.model_copy(update={"seal": None}) for e in _rehash(events)]
+
+
+def test_the_api_reports_a_chain_with_every_seal_stripped(
+    client: TestClient, store: InMemoryJobStore
+) -> None:
+    job_id = _drafted(client, store)
+    _strip_and_forge(store, job_id)
+    chain_check = _evidence(client, job_id)["chain"]
+    assert chain_check["verified"] is False and chain_check["sealed"] == "broken"
+    assert "has no seal" in chain_check["reason"]
+    r = client.get("/v1/dashboard", headers={"X-API-Key": KEYS["auditor"]})
+    assert job_id in str(r.json())
+
+
+def test_switching_seals_off_reads_unsealed_chains_as_older_than_seals(
+    store: InMemoryJobStore,
+) -> None:
+    """For a store that still holds jobs from before seals (EVIDENCE_SEALS_REQUIRED=0)."""
+    lenient = replace(SEALED, evidence_seals_required=False)
+    with TestClient(create_app(lenient, store)) as c:
+        job_id = _drafted(c, store)
+        _strip_and_forge(store, job_id)
+        chain_check = _evidence(c, job_id)["chain"]
+    assert chain_check["verified"] is True and chain_check["sealed"] == "not_evaluated"

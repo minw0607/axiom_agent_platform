@@ -13,6 +13,8 @@ Each job's evidence is a SHA-256 hash chain, and Postgres triggers refuse UPDATE
 
 **Seal every event.** Each event carries `seal = HMAC-SHA256(EVIDENCE_SEAL_KEY, hash)`. The hash already covers the event's content and the previous hash, so the seal covers the whole chain up to that event. The key is held by the API and the worker, which write events, and by nothing else: not the database, the tool gateway or the MCP services. Someone who can rewrite the table but does not hold the key cannot make a seal that verifies.
 
+**Require a seal on every event.** A chain with no seals at all could be one written before seals, or one whose seals someone removed after rewriting it; the table alone cannot tell them apart. So the platform says from outside the database that seals are required: with a seal key, `EVIDENCE_SEALS_REQUIRED` is on by default, and an event without a seal breaks the chain like a seal that does not match. Switch it off (`0`) only on a store that still holds jobs from before seals; those jobs then read as `not_evaluated`, and so would a chain whose seals were stripped.
+
 **Check that the chain is complete for the job's status.** A queued job's chain must end with `job_submitted`, a job awaiting review with `job_awaiting_review`, a job a reviewer has decided with `review_submitted`, and an approved, rejected or failed job with its own terminal event. A running job may end on any event. A chain cut short, with the job's status left as it was, fails.
 
 **Fail closed in the report.** The chain check (`chain` in every evidence bundle) reports:
@@ -20,7 +22,7 @@ Each job's evidence is a SHA-256 hash chain, and Postgres triggers refuse UPDATE
 | Field | Meaning |
 |---|---|
 | `verified` | True only when every link holds, no seal is broken, and the chain is complete for the job's status |
-| `sealed` | `verified`, `broken`, or `not_evaluated`: no key in this environment, or the job's events predate seals. Never a pass by default |
+| `sealed` | `verified`, `broken` (a seal is missing or does not match), or `not_evaluated`: no key in this environment, or seals not required and the job's events carry none. Never a pass by default |
 | `complete` | Whether the last event matches the status; null for a running job |
 | `reason` | What failed, in words, for the auditor overview and the review page |
 
@@ -38,5 +40,6 @@ Each job's evidence is a SHA-256 hash chain, and Postgres triggers refuse UPDATE
 
 - **The key must stay the same.** Events sealed under an old key report `broken` under a new one. Rotation would need a key ID on each seal; not built.
 - **Residual risk:** someone with database write access can still cut a chain back to an earlier event and set the job's status to match it (for example, an approved job back to awaiting review). The seals on the remaining events are genuine. Anchoring chain heads outside the database (above) would close this.
-- **Jobs from before seals** read as `not_evaluated`, not as broken, so an upgrade does not flag every old job.
+- **Jobs from before seals** read as broken while seals are required, the default. A store upgraded with older jobs sets `EVIDENCE_SEALS_REQUIRED=0` until those jobs no longer matter, and accepts that a stripped chain reads as `not_evaluated` meanwhile. A new deployment, the keyless demo and the cloud deployment start with seals and keep the default.
+- **Stripping every seal (found in review, Dec 2026).** Before seals were required, someone who could rewrite the table could change an event, recompute the hashes, remove every seal, and get `not_evaluated` instead of `broken`. Requiring seals closes this; the tests cover it through the chain check, the evidence bundle and the auditor dashboard.
 - **The evidence bundle gains three fields.** The change is additive; the contract tests cover it.

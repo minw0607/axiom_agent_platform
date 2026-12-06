@@ -1349,7 +1349,7 @@ function renderAudit(job) {
       e.chain.sealed === "verified"
         ? "Each entry carries a seal that only the platform can make, so the record cannot have been rewritten and re-linked."
         : e.chain.sealed === "broken"
-          ? "A seal does not match: the record was rewritten after it was written."
+          ? "A seal is missing or does not match: the record was rewritten after it was written."
           : "Seals not checked: this environment has no seal key, or the record is older than seals.",
     ),
     el("p", { class: "muted" }, `Requested by ${e.submitter}.`),
