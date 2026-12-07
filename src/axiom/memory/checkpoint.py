@@ -70,9 +70,15 @@ def serializer(extra_modules: tuple[ModuleType, ...] = ()) -> JsonPlusSerializer
 
 
 @asynccontextmanager
-async def postgres_checkpointer(url: str) -> AsyncIterator[BaseCheckpointSaver[Any]]:
+async def postgres_checkpointer(
+    url: str, setup: bool = True
+) -> AsyncIterator[BaseCheckpointSaver[Any]]:
+    """`setup` runs LangGraph's table migrations. Its first statement is a CREATE TABLE even
+    when the tables exist, so the restricted app role (ADR 0021) skips it: the owner's
+    migration has already run it."""
     from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
     async with AsyncPostgresSaver.from_conn_string(url, serde=serializer()) as saver:
-        await saver.setup()
+        if setup:
+            await saver.setup()
         yield saver

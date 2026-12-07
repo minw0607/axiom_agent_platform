@@ -663,9 +663,12 @@ async def _enqueue(conn: Any, job_id: str) -> None:
 
 
 class PostgresJobStore:
-    def __init__(self, url: str, seal_key: str | None = None) -> None:
+    def __init__(self, url: str, seal_key: str | None = None, migrate: bool = True) -> None:
         self.url = url
         self.seal_key = seal_key
+        # False when connecting as the restricted app role (ADR 0021): the owner's migration
+        # has created the schema, and this role may not.
+        self.migrate = migrate
 
     async def _connect(self) -> Any:
         import psycopg
@@ -674,8 +677,16 @@ class PostgresJobStore:
 
     async def init(self) -> None:
         async with await self._connect() as conn:
-            await conn.execute(SCHEMA)
-            await conn.commit()
+            if self.migrate:
+                await conn.execute(SCHEMA)
+                await conn.commit()
+                return
+            cur = await conn.execute("SELECT to_regclass('evidence_events') IS NOT NULL")
+            row = await cur.fetchone()
+            if not (row and row[0]):
+                raise RuntimeError(
+                    "The database is not migrated: run python -m axiom.jobs.migrate as its owner"
+                )
 
     async def ping(self) -> bool:
         try:
@@ -977,4 +988,4 @@ class PostgresJobStore:
             return ReviewResult(job=_record(updated) if updated else job, review=review)
 
     def checkpointer(self) -> AbstractAsyncContextManager[BaseCheckpointSaver[Any]]:
-        return postgres_checkpointer(self.url)
+        return postgres_checkpointer(self.url, setup=self.migrate)

@@ -150,11 +150,19 @@ class ChainCheck(BaseModel):
 
 
 def verify_chain(
-    events: list[EvidenceEvent], seal_key: str | None = None, status: str | None = None
+    events: list[EvidenceEvent],
+    seal_key: str | None = None,
+    status: str | None = None,
+    seals_required: bool = False,
 ) -> ChainCheck:
     """Recompute every hash and link, check every seal where there is a key, and check the
     last event against the job's status where one is given. Seals are not_evaluated, never
-    passed, without a key or for a chain written before seals."""
+    passed, without a key.
+
+    `seals_required` says, from outside the database, that every event must be sealed. Without
+    it a chain with no seals at all reads as written before seals (not_evaluated), so someone
+    who can rewrite the table could strip every seal and get not_evaluated instead of broken.
+    With it, an unsealed event breaks the chain (ADR 0019)."""
     ordered = sorted(events, key=lambda e: e.seq)
     prev = GENESIS
     for expected_seq, e in enumerate(ordered, 1):
@@ -169,16 +177,17 @@ def verify_chain(
         prev = e.hash
 
     sealed: Literal["verified", "broken", "not_evaluated"] = "not_evaluated"
-    if seal_key and any(e.seal for e in ordered):
+    if seal_key and ordered and (seals_required or any(e.seal for e in ordered)):
         sealed = "verified"
         for e in ordered:
             if not (e.seal and hmac.compare_digest(e.seal, seal_of(seal_key, e.hash))):
+                why = "has no seal" if not e.seal else "has a seal that does not match"
                 return ChainCheck(
                     verified=False,
                     events=len(events),
                     first_broken_seq=e.seq,
                     sealed="broken",
-                    reason=f"the seal on event {e.seq} does not match: the record was rewritten",
+                    reason=f"event {e.seq} {why}: the record was rewritten",
                 )
 
     complete: bool | None = None

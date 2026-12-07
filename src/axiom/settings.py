@@ -101,8 +101,15 @@ class Settings:
     # Seals each evidence event with an HMAC (ADR 0019). Held by the API and the worker,
     # never by the database. None leaves seals not_evaluated.
     evidence_seal_key: str | None = None
+    # With a seal key, every event must carry a seal: a chain with none breaks instead of
+    # reading as written before seals (ADR 0019). Set EVIDENCE_SEALS_REQUIRED=0 only on a
+    # store that still holds jobs from before seals.
+    evidence_seals_required: bool = True
     # Hosts a webhook may point at (ADR 0020), lower case. Empty: webhooks are off.
     webhook_hosts: frozenset[str] = frozenset()
+    # False when DATABASE_URL is the restricted app role (ADR 0021): the schema is created by
+    # `python -m axiom.jobs.migrate` as the owner, never by the API or worker.
+    database_migrate: bool = True
 
     def __post_init__(self) -> None:
         # A key under two roles would get whichever role is checked first, so a reviewer key
@@ -142,6 +149,10 @@ class Settings:
             job_timeout_seconds=_limit("AXIOM_JOB_TIMEOUT_SECONDS", "900"),
             job_token_cap=_limit("AXIOM_JOB_TOKEN_CAP", "150000"),
             evidence_seal_key=os.environ.get("EVIDENCE_SEAL_KEY") or None,
+            evidence_seals_required=os.environ.get("EVIDENCE_SEALS_REQUIRED", "").lower()
+            not in {"0", "false", "no"},
+            database_migrate=os.environ.get("AXIOM_DB_MIGRATE", "1").lower()
+            not in {"0", "false", "no"},
             webhook_hosts=frozenset(
                 h.strip().lower().rstrip(".")
                 for h in os.environ.get("AXIOM_WEBHOOK_HOSTS", "").split(",")

@@ -247,7 +247,11 @@ async def _reviewer(
 
 
 async def _auditor(
-    store: JobStore, seal_key: str | None, w: Words, app_id: str | None
+    store: JobStore,
+    seal_key: str | None,
+    w: Words,
+    app_id: str | None,
+    seals_required: bool = False,
 ) -> tuple[list[Tile], list[DashboardSection], int]:
     jobs = await store.list_jobs(None, None, AUDIT_SCAN_LIMIT, app_id)
     broken: list[DashboardItem] = []
@@ -258,7 +262,7 @@ async def _auditor(
         record = await store.get(j.job_id)
         if record is None:
             continue
-        chain = verify_chain(await store.events(j.job_id), seal_key, record.status)
+        chain = verify_chain(await store.events(j.job_id), seal_key, record.status, seals_required)
         if not chain.verified:
             detail = (
                 f"Evidence chain breaks at event {chain.first_broken_seq}"
@@ -338,6 +342,7 @@ async def build_dashboard(
     now: datetime | None = None,
     seal_key: str | None = None,
     app_id: str | None = None,
+    seals_required: bool = False,
 ) -> Dashboard:
     now = now or datetime.now(UTC)
     apps = enabled_apps()
@@ -349,7 +354,7 @@ async def build_dashboard(
         tiles, sections, n = await _reviewer(store, principal, now, w, app_id)
         limit = SCAN_LIMIT
     else:
-        tiles, sections, n = await _auditor(store, seal_key, w, app_id)
+        tiles, sections, n = await _auditor(store, seal_key, w, app_id, seals_required)
         limit = AUDIT_SCAN_LIMIT
     return Dashboard(
         role=principal.role,

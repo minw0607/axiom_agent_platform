@@ -219,9 +219,9 @@ Events are edited, deleted or never written, so the audit record cannot be trust
 |---|---|
 | Append-only log with a SHA-256 hash chain | **Built** W4 |
 | Chain verification in the evidence endpoint | **Built** W7: the audit trail reports whether the chain is intact |
-| Each event sealed with an HMAC under a key the database never holds; the chain's last event checked against the job's status | **Built** Dec 1 ([ADR 0019](adr/0019-sealed-evidence.md)): a rewritten and re-linked chain, and a chain cut short, both fail. Residual: cutting a chain back and rolling the job's status back with it needs chain heads anchored outside the database, not yet built |
+| Each event sealed with an HMAC under a key the database never holds; the chain's last event checked against the job's status | **Built** Dec 1 ([ADR 0019](adr/0019-sealed-evidence.md)): a rewritten and re-linked chain, a chain with its seals removed (seals are required by default), and a chain cut short all fail. Residual: cutting a chain back and rolling the job's status back with it needs chain heads anchored outside the database, not yet built |
 | A control that cannot run records `not_evaluated`; nothing defaults to pass | **Built** W5: a control switched off, failing, or without its cloud service records `not_evaluated` with the reason |
-| The worker's database role cannot update or delete evidence rows | Partly built W4: database triggers refuse UPDATE, DELETE and TRUNCATE on the evidence table; a separate database role is not yet set up |
+| The worker's database role cannot update or delete evidence rows | **Built** W4 and Dec 2: triggers refuse UPDATE, DELETE and TRUNCATE on the evidence table, and the API and worker connect as a role that may only SELECT and INSERT it, owns no table, and cannot drop or disable the triggers ([ADR 0021](adr/0021-database-roles.md)). In the keyless demo; the cloud deployment still uses the admin user |
 
 ### T-11 · Cascading failures
 A provider outage, a failed tool, or a malformed output in one node corrupts later nodes or produces a partial memo that looks complete.
@@ -328,7 +328,7 @@ The plan (section 10.2) requires these seven threats. All are covered.
 | Threats in register | 16 (14 active, 2 deferred); 2 OWASP agentic items not applicable |
 | Priority P1 | 9 |
 | Controls built and tested | Weeks 2–5: MCP authentication and host checks, job isolation, pinned images, secrets kept out of git; the fixed workflow, deterministic ratios, role keys, separation of duties, the review interrupt and checkpointer, the hash-chained evidence log; and ten guardrails (input: PII redaction, injection screen; draft: three rails, number provenance, citation support, PII on output; two cloud-only controls that report `not_evaluated` until connected) |
-| Controls partly built | Reference hashes in the bundle, a separate database role for the worker |
+| Controls partly built | Reference hashes in the bundle; the separate database role is built for the demo stack, not yet the cloud |
 | Controls not yet built | Tool-list check at startup, per-node tool allowlists, and everything planned for weeks 6–10 |
 
 ### Adversarial set v1 (week 5)

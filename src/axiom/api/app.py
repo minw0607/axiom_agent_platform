@@ -123,7 +123,9 @@ def create_app(settings: Settings | None = None, store: JobStore | None = None) 
     settings = settings or Settings.from_env()
     if store is None:
         store = (
-            PostgresJobStore(settings.database_url, settings.evidence_seal_key)
+            PostgresJobStore(
+                settings.database_url, settings.evidence_seal_key, settings.database_migrate
+            )
             if settings.database_url
             else InMemoryJobStore(settings.evidence_seal_key)
         )
@@ -275,7 +277,11 @@ def create_app(settings: Settings | None = None, store: JobStore | None = None) 
                 [{"loc": ("query", "app_id"), "msg": "Not an enabled app", "type": "enum"}]
             )
         return await build_dashboard(
-            store, principal, seal_key=settings.evidence_seal_key, app_id=app_id
+            store,
+            principal,
+            seal_key=settings.evidence_seal_key,
+            app_id=app_id,
+            seals_required=settings.evidence_seals_required,
         )
 
     app.include_router(webhook_routes(settings, store))
