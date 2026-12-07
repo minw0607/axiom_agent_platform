@@ -16,7 +16,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, Literal
 
@@ -68,6 +68,10 @@ class EvidenceEvent(BaseModel):
 
 def seal_of(key: str, event_hash: str) -> str:
     return hmac.new(key.encode(), event_hash.encode(), hashlib.sha256).hexdigest()
+
+
+def _sealed_by_any(seal: str, event_hash: str, keys: Sequence[str]) -> bool:
+    return any(hmac.compare_digest(seal, seal_of(k, event_hash)) for k in keys)
 
 
 def event_hash(
@@ -154,6 +158,7 @@ def verify_chain(
     seal_key: str | None = None,
     status: str | None = None,
     seals_required: bool = False,
+    retired_keys: Sequence[str] = (),
 ) -> ChainCheck:
     """Recompute every hash and link, check every seal where there is a key, and check the
     last event against the job's status where one is given. Seals are not_evaluated, never
@@ -162,7 +167,10 @@ def verify_chain(
     `seals_required` says, from outside the database, that every event must be sealed. Without
     it a chain with no seals at all reads as written before seals (not_evaluated), so someone
     who can rewrite the table could strip every seal and get not_evaluated instead of broken.
-    With it, an unsealed event breaks the chain (ADR 0019)."""
+    With it, an unsealed event breaks the chain (ADR 0019).
+
+    `retired_keys` are earlier seal keys kept after a rotation: an event sealed under one of
+    them still verifies. They count only alongside a current `seal_key`."""
     ordered = sorted(events, key=lambda e: e.seq)
     prev = GENESIS
     for expected_seq, e in enumerate(ordered, 1):
@@ -180,7 +188,7 @@ def verify_chain(
     if seal_key and ordered and (seals_required or any(e.seal for e in ordered)):
         sealed = "verified"
         for e in ordered:
-            if not (e.seal and hmac.compare_digest(e.seal, seal_of(seal_key, e.hash))):
+            if not (e.seal and _sealed_by_any(e.seal, e.hash, (seal_key, *retired_keys))):
                 why = "has no seal" if not e.seal else "has a seal that does not match"
                 return ChainCheck(
                     verified=False,

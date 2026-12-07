@@ -282,6 +282,7 @@ def create_app(settings: Settings | None = None, store: JobStore | None = None) 
             seal_key=settings.evidence_seal_key,
             app_id=app_id,
             seals_required=settings.evidence_seals_required,
+            retired_keys=settings.seal_keys_retired,
         )
 
     app.include_router(webhook_routes(settings, store))

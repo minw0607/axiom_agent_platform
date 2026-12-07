@@ -189,8 +189,12 @@ services:
         ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-}
         # Ollama on your own machine, seen from inside a container.
         OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
-      AXIOM_DEMO_KEYS: SUBMITTER_API_KEYS REVIEWER_API_KEYS AUDITOR_API_KEYS EVIDENCE_SEAL_KEY
+      AXIOM_DEMO_KEYS: SUBMITTER_API_KEYS REVIEWER_API_KEYS AUDITOR_API_KEYS EVIDENCE_SEAL_KEY WEBHOOK_SIGNING_KEY
       EVIDENCE_SEAL_KEY: ${EVIDENCE_SEAL_KEY:-}
+      # Earlier seal keys after a rotation: they verify old events, never seal new ones.
+      EVIDENCE_SEAL_KEYS_RETIRED: ${EVIDENCE_SEAL_KEYS_RETIRED:-}
+      WEBHOOK_SIGNING_KEY: ${WEBHOOK_SIGNING_KEY:-}
+      WEBHOOK_SIGNING_KEYS_RETIRED: ${WEBHOOK_SIGNING_KEYS_RETIRED:-}
       # Every event must be sealed (ADR 0019); 0 only for a store with jobs from before seals.
       EVIDENCE_SEALS_REQUIRED: ${EVIDENCE_SEALS_REQUIRED:-}
       SUBMITTER_API_KEYS: ${SUBMITTER_API_KEYS:-}
@@ -219,11 +223,14 @@ services:
     extra_hosts: ["host.docker.internal:host-gateway"]
     environment:
       <<: *platform-env
-      # The workflow steps' gateway tokens and the evidence seal key: never the operator token
-      # or a service secret.
-      AXIOM_DEMO_KEYS: TOOL_GATEWAY_TOKENS EVIDENCE_SEAL_KEY
+      # The workflow steps' gateway tokens, the evidence seal key and the webhook signing key
+      # (the worker delivers webhooks): never the operator token or a service secret.
+      AXIOM_DEMO_KEYS: TOOL_GATEWAY_TOKENS EVIDENCE_SEAL_KEY WEBHOOK_SIGNING_KEY
       TOOL_GATEWAY_TOKENS: ${TOOL_GATEWAY_TOKENS:-}
       EVIDENCE_SEAL_KEY: ${EVIDENCE_SEAL_KEY:-}
+      EVIDENCE_SEAL_KEYS_RETIRED: ${EVIDENCE_SEAL_KEYS_RETIRED:-}
+      WEBHOOK_SIGNING_KEY: ${WEBHOOK_SIGNING_KEY:-}
+      WEBHOOK_SIGNING_KEYS_RETIRED: ${WEBHOOK_SIGNING_KEYS_RETIRED:-}
     depends_on:
       demo-keys:
         condition: service_completed_successfully

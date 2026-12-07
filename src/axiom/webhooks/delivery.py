@@ -62,19 +62,24 @@ async def https_sender(
 
 def enabled(settings: Settings) -> bool:
     """Webhooks need an allow-list and the key their secrets derive from (fail closed)."""
-    return bool(settings.webhook_hosts) and bool(settings.evidence_seal_key)
+    return bool(settings.webhook_hosts) and bool(settings.webhook_signing_key)
 
 
 def body_and_headers(
-    delivery: Delivery, webhook: Webhook, server_key: str, now: int
+    delivery: Delivery,
+    webhook: Webhook,
+    server_key: str,
+    now: int,
+    retired_keys: tuple[str, ...] = (),
 ) -> tuple[bytes, dict[str, str]]:
     body = json.dumps(payload(delivery), separators=(",", ":"), sort_keys=True).encode()
     secret = webhook_secret(server_key, webhook.webhook_id)
+    retired = [webhook_secret(k, webhook.webhook_id) for k in retired_keys]
     return body, {
         "Content-Type": "application/json",
         "User-Agent": "axiom-webhooks/1",
         "Axiom-Delivery": delivery.delivery_id,
-        HEADER: signature(secret, now, body),
+        HEADER: signature(secret, now, body, *retired),
     }
 
 
@@ -94,9 +99,13 @@ async def send_one(
         addresses = public_addresses(dest, resolve)
     except DestinationRefused as exc:
         return False, None, str(exc), True  # DNS can change; try again later
-    assert settings.evidence_seal_key is not None
+    assert settings.webhook_signing_key is not None
     body, headers = body_and_headers(
-        delivery, webhook, settings.evidence_seal_key, int(time.time())
+        delivery,
+        webhook,
+        settings.webhook_signing_key,
+        int(time.time()),
+        settings.webhook_signing_keys_retired,
     )
     try:
         code = await sender(dest, addresses[0], headers, body)

@@ -16,3 +16,8 @@ output "key_vault" {
   description = "Holds the role keys: az keyvault secret show --vault-name <this> --name submitter-api-keys"
   value       = azurerm_key_vault.this.name
 }
+
+output "migrate_job" {
+  description = "Run before the API and worker start on a new image: scripts/cloud_migrate.sh"
+  value       = azurerm_container_app_job.migrate.name
+}

@@ -1,5 +1,6 @@
-# The Container Apps environment and the five apps. Only the API is public. The others are
-# internal, reached by name inside the environment, as the services are in docker compose.
+# The Container Apps environment, the five apps and the migrate job. Only the API is public.
+# The others are internal, reached by name inside the environment, as the services are in
+# docker compose.
 
 resource "azurerm_container_app_environment" "this" {
   name                       = "cae-${local.name}"
@@ -59,11 +60,12 @@ resource "azurerm_container_app" "api" {
 
   dynamic "secret" {
     for_each = toset([
-      "database-url",
+      "app-database-url",
       "submitter-api-keys",
       "reviewer-api-keys",
       "auditor-api-keys",
       "evidence-seal-key",
+      "webhook-signing-key",
     ])
     content {
       name                = secret.key
@@ -108,9 +110,15 @@ resource "azurerm_container_app" "api" {
         name  = "TOOL_GATEWAY_URL"
         value = "http://tool-gateway/mcp"
       }
+      # The restricted app role (ADR 0021): it adds evidence but never changes it, and runs
+      # no DDL. The migrate job creates the schema first.
       env {
         name        = "DATABASE_URL"
-        secret_name = "database-url"
+        secret_name = "app-database-url"
+      }
+      env {
+        name  = "AXIOM_DB_MIGRATE"
+        value = "0"
       }
       env {
         name        = "SUBMITTER_API_KEYS"
@@ -127,6 +135,10 @@ resource "azurerm_container_app" "api" {
       env {
         name        = "EVIDENCE_SEAL_KEY"
         secret_name = "evidence-seal-key"
+      }
+      env {
+        name        = "WEBHOOK_SIGNING_KEY"
+        secret_name = "webhook-signing-key"
       }
 
       liveness_probe {
@@ -156,6 +168,73 @@ resource "azurerm_container_app" "api" {
   }
 }
 
+# --- migrate: a one-shot job, the only holder of the database owner's connection (ADR 0021) --
+# It creates or updates the schema and the restricted app role, then exits. Run it before the
+# API and worker start on a new image: scripts/cloud_migrate.sh, which the deploy workflow and
+# the first-deploy steps in README.md call.
+
+resource "azurerm_container_app_job" "migrate" {
+  name                         = "migrate"
+  location                     = azurerm_resource_group.this.location
+  resource_group_name          = azurerm_resource_group.this.name
+  container_app_environment_id = local.env_id
+  workload_profile_name        = "Consumption"
+  replica_timeout_in_seconds   = 300
+  replica_retry_limit          = 1
+  tags                         = local.tags
+
+  manual_trigger_config {
+    parallelism              = 1
+    replica_completion_count = 1
+  }
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.apps.id]
+  }
+
+  registry {
+    server   = azurerm_container_registry.this.login_server
+    identity = azurerm_user_assigned_identity.apps.id
+  }
+
+  dynamic "secret" {
+    for_each = toset(["database-url", "app-database-url"])
+    content {
+      name                = secret.key
+      identity            = azurerm_user_assigned_identity.apps.id
+      key_vault_secret_id = azurerm_key_vault_secret.this[secret.key].versionless_id
+    }
+  }
+
+  template {
+    container {
+      name    = "migrate"
+      image   = local.platform_image
+      command = ["python", "-m", "axiom.jobs.migrate"]
+      cpu     = 0.25
+      memory  = "0.5Gi"
+
+      env {
+        name        = "DATABASE_URL"
+        secret_name = "database-url"
+      }
+      env {
+        name        = "AXIOM_APP_DATABASE_URL"
+        secret_name = "app-database-url"
+      }
+    }
+  }
+
+  # A job can pull an image and read a secret only after these exist.
+  depends_on = [azurerm_role_assignment.apps_pull, azurerm_key_vault_secret.this]
+
+  lifecycle {
+    # The deploy workflow rolls out new image tags, as for the apps.
+    ignore_changes = [template[0].container[0].image]
+  }
+}
+
 # --- worker: no ingress; KEDA starts it when there is work in the jobs table -----------------
 
 resource "azurerm_container_app" "worker" {
@@ -177,7 +256,12 @@ resource "azurerm_container_app" "worker" {
   }
 
   dynamic "secret" {
-    for_each = toset(["database-url", "tool-gateway-tokens", "evidence-seal-key"])
+    for_each = toset([
+      "app-database-url",
+      "tool-gateway-tokens",
+      "evidence-seal-key",
+      "webhook-signing-key",
+    ])
     content {
       name                = secret.key
       identity            = azurerm_user_assigned_identity.apps.id
@@ -206,7 +290,11 @@ resource "azurerm_container_app" "worker" {
       }
       env {
         name        = "DATABASE_URL"
-        secret_name = "database-url"
+        secret_name = "app-database-url"
+      }
+      env {
+        name  = "AXIOM_DB_MIGRATE"
+        value = "0"
       }
       env {
         name        = "TOOL_GATEWAY_TOKENS"
@@ -215,6 +303,10 @@ resource "azurerm_container_app" "worker" {
       env {
         name        = "EVIDENCE_SEAL_KEY"
         secret_name = "evidence-seal-key"
+      }
+      env {
+        name        = "WEBHOOK_SIGNING_KEY"
+        secret_name = "webhook-signing-key"
       }
     }
 
@@ -230,8 +322,9 @@ resource "azurerm_container_app" "worker" {
         targetQueryValue           = "1"
         activationTargetQueryValue = "0"
       }
+      # The app role can read the jobs table, which is all the rule needs.
       authentication {
-        secret_name       = "database-url"
+        secret_name       = "app-database-url"
         trigger_parameter = "connection"
       }
     }

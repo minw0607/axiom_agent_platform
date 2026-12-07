@@ -219,9 +219,9 @@ Events are edited, deleted or never written, so the audit record cannot be trust
 |---|---|
 | Append-only log with a SHA-256 hash chain | **Built** W4 |
 | Chain verification in the evidence endpoint | **Built** W7: the audit trail reports whether the chain is intact |
-| Each event sealed with an HMAC under a key the database never holds; the chain's last event checked against the job's status | **Built** Dec 1 ([ADR 0019](adr/0019-sealed-evidence.md)): a rewritten and re-linked chain, a chain with its seals removed (seals are required by default), and a chain cut short all fail. Residual: cutting a chain back and rolling the job's status back with it needs chain heads anchored outside the database, not yet built |
+| Each event sealed with an HMAC under a key the database never holds; the chain's last event checked against the job's status | **Built** Dec 1 ([ADR 0019](adr/0019-sealed-evidence.md)): a rewritten and re-linked chain, a chain with its seals removed (seals are required by default), and a chain cut short all fail. The seal key is rotated by retiring the old one, which still verifies what it sealed; it is never used for anything else. Residual: cutting a chain back and rolling the job's status back with it needs chain heads anchored outside the database, not yet built |
 | A control that cannot run records `not_evaluated`; nothing defaults to pass | **Built** W5: a control switched off, failing, or without its cloud service records `not_evaluated` with the reason |
-| The worker's database role cannot update or delete evidence rows | **Built** W4 and Dec 2: triggers refuse UPDATE, DELETE and TRUNCATE on the evidence table, and the API and worker connect as a role that may only SELECT and INSERT it, owns no table, and cannot drop or disable the triggers ([ADR 0021](adr/0021-database-roles.md)). In the keyless demo; the cloud deployment still uses the admin user |
+| The worker's database role cannot update or delete evidence rows | **Built** W4 and Dec 2: triggers refuse UPDATE, DELETE and TRUNCATE on the evidence table, and the API and worker connect as a role that may only SELECT and INSERT it, owns no table, and cannot drop or disable the triggers ([ADR 0021](adr/0021-database-roles.md)). In the keyless demo and, from Dec 6, in the cloud Terraform: only a one-shot migrate job holds the owner's connection (not yet run in Azure) |
 
 ### T-11 · Cascading failures
 A provider outage, a failed tool, or a malformed output in one node corrupts later nodes or produces a partial memo that looks complete.
@@ -274,7 +274,7 @@ A client registers a webhook pointing at an internal address (cloud metadata, Po
 | HTTPS only, no credentials in the URL, and an operator's host allow-list; webhooks off when it is empty | **Built** Dec 1 |
 | Every resolved address checked as public before each send; one private answer refuses the host | **Built** Dec 1: loopback, private, link-local (cloud metadata), carrier-grade NAT, multicast, reserved, IPv4-mapped IPv6 |
 | The connection pinned to a checked address, host name kept for TLS; no redirects; no environment proxy; 5 s timeout | **Built** Dec 1 |
-| HMAC-signed payloads with a timestamp; secrets derived from a server key, not stored | **Built** Dec 1 |
+| HMAC-signed payloads with a timestamp; secrets derived from a server key, not stored | **Built** Dec 1; Dec 6: a signing key of its own, never the evidence seal key, rotated by signing with the old and new secrets for a while |
 | Retries with backoff, then the delivery fails; only a status code or short reason kept | **Built** Dec 1 |
 | Payloads carry no job content: the client fetches the job with its own key | **Built** Dec 1 |
 

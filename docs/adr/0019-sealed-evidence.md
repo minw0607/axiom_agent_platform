@@ -28,6 +28,8 @@ Each job's evidence is a SHA-256 hash chain, and Postgres triggers refuse UPDATE
 
 **Where the key comes from.** The keyless demo generates it with the other demo secrets, and each install gets its own. Terraform generates it into Key Vault and gives it to the API and worker only. A value in `.env` wins.
 
+**Rotate by retiring the old key (Dec 2026).** `EVIDENCE_SEAL_KEYS_RETIRED` lists earlier keys. An event sealed under a retired key still verifies; new events are always sealed with `EVIDENCE_SEAL_KEY`. A job that spans the rotation verifies with both. Retired keys count only alongside a current key, and the API refuses to start if the current key is also listed as retired. The seal key is used for nothing else: webhook secrets have their own key ([ADR 0020](0020-webhooks.md)).
+
 ## Options considered
 
 | Option | Why not, or not yet |
@@ -38,7 +40,8 @@ Each job's evidence is a SHA-256 hash chain, and Postgres triggers refuse UPDATE
 
 ## Consequences
 
-- **The key must stay the same.** Events sealed under an old key report `broken` under a new one. Rotation would need a key ID on each seal; not built.
+- **Rotation keeps old keys.** Events cannot be resealed: the triggers refuse updates, by design. So a rotated-out key stays in the retired list for as long as its events matter, and verifying tries each key in turn. That is cheap with a handful of keys. A key ID on each seal would avoid the extra tries; not needed yet.
+- **A leaked key is not rotated, it is dropped.** Listing a leaked key as retired would let its holder seal a forged event that verifies. Leave it out: the events it sealed then read `broken`, which is the right answer for records nobody can vouch for any more.
 - **Residual risk:** someone with database write access can still cut a chain back to an earlier event and set the job's status to match it (for example, an approved job back to awaiting review). The seals on the remaining events are genuine. Anchoring chain heads outside the database (above) would close this.
 - **Jobs from before seals** read as broken while seals are required, the default. A store upgraded with older jobs sets `EVIDENCE_SEALS_REQUIRED=0` until those jobs no longer matter, and accepts that a stripped chain reads as `not_evaluated` meanwhile. A new deployment, the keyless demo and the cloud deployment start with seals and keep the default.
 - **Stripping every seal (found in review, Dec 2026).** Before seals were required, someone who could rewrite the table could change an event, recompute the hashes, remove every seal, and get `not_evaluated` instead of `broken`. Requiring seals closes this; the tests cover it through the chain check, the evidence bundle and the auditor dashboard.
