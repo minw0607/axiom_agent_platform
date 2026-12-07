@@ -154,11 +154,11 @@ def webhook_routes(settings: Settings, store: JobStore) -> APIRouter:
             created_at=datetime.now(UTC),
         )
         await store.create_webhook(webhook)
-        assert settings.evidence_seal_key is not None
+        assert settings.webhook_signing_key is not None
         response.headers["Location"] = f"/v1/webhooks/{webhook.webhook_id}"
         return WebhookCreated(
             **_out(webhook).model_dump(),
-            secret=webhook_secret(settings.evidence_seal_key, webhook.webhook_id),
+            secret=webhook_secret(settings.webhook_signing_key, webhook.webhook_id),
         )
 
     @router.get(

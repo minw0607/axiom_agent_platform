@@ -1,7 +1,7 @@
 name: Deploy cloud demo
 
-# Builds the platform image in Azure Container Registry, rolls it out to the api, worker and
-# tool-gateway apps, and checks the public endpoint. On demand only. Terraform creates the
+# Builds the platform image in Azure Container Registry, runs the migrate job on it (ADR 0021),
+# rolls it out to the api, worker and tool-gateway apps, and checks the public endpoint. On demand only. Terraform creates the
 # environment first (infra/terraform/README.md).
 #
 # Signs in to Azure with OpenID Connect: no Azure password or key is stored in GitHub. It needs
@@ -49,6 +49,11 @@ jobs:
         run: |
           az acr build --registry "$REGISTRY" --image "axiom-platform:${GITHUB_SHA::12}" \
             --image axiom-platform:latest .
+      # The schema and the app role first: the API and worker connect as that role and run
+      # no DDL. If the migration fails, nothing is rolled out.
+      - name: Migrate the database
+        if: steps.azure.outputs.present == 'true'
+        run: scripts/cloud_migrate.sh "$RG" "${REGISTRY}.azurecr.io/axiom-platform:${GITHUB_SHA::12}"
       - name: Roll out to api, worker and tool-gateway
         if: steps.azure.outputs.present == 'true'
         run: |

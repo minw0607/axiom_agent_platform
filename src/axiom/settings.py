@@ -55,6 +55,11 @@ def _cap(value: str) -> int | None:
     return cap
 
 
+def _list(name: str) -> tuple[str, ...]:
+    """A comma-separated list of keys from the environment; empty or unset is none."""
+    return tuple(v.strip() for v in os.environ.get(name, "").split(",") if v.strip())
+
+
 def _limit(name: str, default: str) -> int | None:
     """A limit read from the environment: a whole number of at least 1, the default when
     unset, or None when set empty (the limit is off)."""
@@ -101,12 +106,21 @@ class Settings:
     # Seals each evidence event with an HMAC (ADR 0019). Held by the API and the worker,
     # never by the database. None leaves seals not_evaluated.
     evidence_seal_key: str | None = None
+    # Earlier seal keys, kept after a rotation: they still verify the events they sealed but
+    # never seal a new one (ADR 0019). Never list a key that may have leaked.
+    evidence_seal_keys_retired: tuple[str, ...] = ()
     # With a seal key, every event must carry a seal: a chain with none breaks instead of
     # reading as written before seals (ADR 0019). Set EVIDENCE_SEALS_REQUIRED=0 only on a
     # store that still holds jobs from before seals.
     evidence_seals_required: bool = True
     # Hosts a webhook may point at (ADR 0020), lower case. Empty: webhooks are off.
     webhook_hosts: frozenset[str] = frozenset()
+    # Each webhook's secret derives from this key (ADR 0020). A key of its own, never the seal
+    # key, so a leak of one does not give away the other. None: webhooks are off.
+    webhook_signing_key: str | None = None
+    # Earlier signing keys, kept after a rotation: deliveries carry a signature under each as
+    # well, so receivers keep working until they register again for a new secret.
+    webhook_signing_keys_retired: tuple[str, ...] = ()
     # False when DATABASE_URL is the restricted app role (ADR 0021): the schema is created by
     # `python -m axiom.jobs.migrate` as the owner, never by the API or worker.
     database_migrate: bool = True
@@ -120,6 +134,20 @@ class Settings:
             if seen & keys.keys():
                 raise ValueError("An API key is listed under more than one role")
             seen |= keys.keys()
+        # One key for two jobs would let a leak of either forge both (ADR 0020).
+        seal_keys = {self.evidence_seal_key, *self.evidence_seal_keys_retired} - {None}
+        webhook_keys = {self.webhook_signing_key, *self.webhook_signing_keys_retired} - {None}
+        if seal_keys & webhook_keys:
+            raise ValueError("WEBHOOK_SIGNING_KEY must not be an evidence seal key")
+        if self.evidence_seal_key in self.evidence_seal_keys_retired:
+            raise ValueError("EVIDENCE_SEAL_KEY is also listed as retired")
+        if self.webhook_signing_key in self.webhook_signing_keys_retired:
+            raise ValueError("WEBHOOK_SIGNING_KEY is also listed as retired")
+
+    @property
+    def seal_keys_retired(self) -> tuple[str, ...]:
+        """The retired seal keys, counted only when there is a current one."""
+        return self.evidence_seal_keys_retired if self.evidence_seal_key else ()
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -149,6 +177,7 @@ class Settings:
             job_timeout_seconds=_limit("AXIOM_JOB_TIMEOUT_SECONDS", "900"),
             job_token_cap=_limit("AXIOM_JOB_TOKEN_CAP", "150000"),
             evidence_seal_key=os.environ.get("EVIDENCE_SEAL_KEY") or None,
+            evidence_seal_keys_retired=_list("EVIDENCE_SEAL_KEYS_RETIRED"),
             evidence_seals_required=os.environ.get("EVIDENCE_SEALS_REQUIRED", "").lower()
             not in {"0", "false", "no"},
             database_migrate=os.environ.get("AXIOM_DB_MIGRATE", "1").lower()
@@ -158,6 +187,8 @@ class Settings:
                 for h in os.environ.get("AXIOM_WEBHOOK_HOSTS", "").split(",")
                 if h.strip()
             ),
+            webhook_signing_key=os.environ.get("WEBHOOK_SIGNING_KEY") or None,
+            webhook_signing_keys_retired=_list("WEBHOOK_SIGNING_KEYS_RETIRED"),
         )
 
     @property

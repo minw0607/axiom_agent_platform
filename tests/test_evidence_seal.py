@@ -252,3 +252,69 @@ def test_switching_seals_off_reads_unsealed_chains_as_older_than_seals(
         _strip_and_forge(store, job_id)
         chain_check = _evidence(c, job_id)["chain"]
     assert chain_check["verified"] is True and chain_check["sealed"] == "not_evaluated"
+
+
+# Rotating the seal key (ADR 0019): a retired key verifies what it sealed, never seals.
+
+
+def _rotated(old: str = "old-seal-key", new: str = KEY) -> list[EvidenceEvent]:
+    """A job begun under the old key and finished under the new one."""
+    from datetime import UTC, datetime
+
+    first = _events(2, key=old)
+    more = chain(
+        "job_x",
+        [EventDraft(type="node_completed", actor="worker", payload={"node": "after"})],
+        first[-1],
+        datetime(2026, 12, 2, tzinfo=UTC),
+        new,
+    )
+    return first + more
+
+
+def test_a_retired_key_still_verifies_what_it_sealed() -> None:
+    events = _rotated()
+    assert verify_chain(events, KEY, seals_required=True).sealed == "broken"
+    check = verify_chain(events, KEY, seals_required=True, retired_keys=("old-seal-key",))
+    assert check.verified and check.sealed == "verified"
+    # A key that sealed nothing here does not help.
+    assert verify_chain(events, KEY, retired_keys=("unrelated",)).sealed == "broken"
+
+
+def test_a_retired_key_alone_checks_nothing() -> None:
+    from axiom.settings import Settings
+
+    settings = Settings(evidence_seal_keys_retired=("old-seal-key",))
+    assert settings.seal_keys_retired == ()
+    assert replace(settings, evidence_seal_key=KEY).seal_keys_retired == ("old-seal-key",)
+    with pytest.raises(ValueError, match="also listed as retired"):
+        Settings(evidence_seal_key=KEY, evidence_seal_keys_retired=(KEY,))
+
+
+def test_retired_keys_are_read_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    from axiom.settings import Settings
+
+    monkeypatch.setenv("EVIDENCE_SEAL_KEY", KEY)
+    monkeypatch.setenv("EVIDENCE_SEAL_KEYS_RETIRED", " old-1, ,old-2 ")
+    monkeypatch.setenv("WEBHOOK_SIGNING_KEY", "hook-key")
+    monkeypatch.setenv("WEBHOOK_SIGNING_KEYS_RETIRED", "hook-old")
+    s = Settings.from_env()
+    assert s.evidence_seal_keys_retired == ("old-1", "old-2")
+    assert s.webhook_signing_key == "hook-key"
+    assert s.webhook_signing_keys_retired == ("hook-old",)
+
+
+def test_the_api_and_dashboard_accept_a_retired_key(store: InMemoryJobStore) -> None:
+    rotated = replace(SEALED, evidence_seal_key="new-seal-key")
+    with TestClient(create_app(SEALED, store)) as c:
+        job_id = _drafted(c, store)
+    # The key changed after the job was drafted: without the old key its seals read broken.
+    with TestClient(create_app(rotated, store)) as c:
+        assert _evidence(c, job_id)["chain"]["sealed"] == "broken"
+        board = c.get("/v1/dashboard", headers={"X-API-Key": KEYS["auditor"]}).json()
+        assert job_id in str(board)
+    with TestClient(create_app(replace(rotated, evidence_seal_keys_retired=(KEY,)), store)) as c:
+        chain_check = _evidence(c, job_id)["chain"]
+        assert chain_check["verified"] is True and chain_check["sealed"] == "verified"
+        board = c.get("/v1/dashboard", headers={"X-API-Key": KEYS["auditor"]}).json()
+        assert job_id not in str(board)

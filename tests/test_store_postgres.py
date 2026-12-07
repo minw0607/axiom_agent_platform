@@ -1,6 +1,13 @@
 """PostgresJobStore against a real Postgres, in a throwaway schema.
 
-Skipped when no database is reachable. CI runs it with a Postgres service container.
+Runs only against the database named in AXIOM_TEST_DATABASE_URL, and is skipped without it:
+there is no default, so the tests never touch a running stack's database by accident. CI
+sets it for its Postgres service container. To run them locally, start a throwaway one:
+
+    docker run -d --rm --name axiom-test-db -p 127.0.0.1:55432:5432 \
+        -e POSTGRES_USER=axiom -e POSTGRES_PASSWORD=axiom -e POSTGRES_DB=axiom_test \
+        postgres:17.11-alpine
+    AXIOM_TEST_DATABASE_URL=postgresql://axiom:axiom@127.0.0.1:55432/axiom_test uv run pytest
 """
 
 from __future__ import annotations
@@ -15,12 +22,12 @@ import pytest
 from axiom.evidence.log import EventDraft, verify_chain
 from axiom.jobs.store import PostgresJobStore
 
-BASE_URL = os.environ.get(
-    "AXIOM_TEST_DATABASE_URL", "postgresql://axiom:axiom@127.0.0.1:5432/axiom"
-)
+BASE_URL = os.environ.get("AXIOM_TEST_DATABASE_URL", "")
 
 
 def _reachable() -> bool:
+    if not BASE_URL:
+        return False
     try:
         import psycopg
 
@@ -30,7 +37,9 @@ def _reachable() -> bool:
         return False
 
 
-pytestmark = pytest.mark.skipif(not _reachable(), reason="Postgres not reachable")
+pytestmark = pytest.mark.skipif(
+    not _reachable(), reason="AXIOM_TEST_DATABASE_URL not set or not reachable"
+)
 
 
 @pytest.fixture

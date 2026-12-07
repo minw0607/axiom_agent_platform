@@ -4,7 +4,9 @@ Terraform for the public demo on Azure: Container Apps (API, worker, tool gatewa
 
 The demo replays recorded model responses. Nothing here holds a model key, so the cloud environment cannot spend tokens.
 
-**Status:** written and checked with `terraform validate` and the local tests; not yet deployed.
+**Status:** written and checked with `terraform validate` and the local tests (`tests/test_infra.py`); not yet deployed.
+
+**Two database connections (ADR 0021).** The API and worker connect as `axiom_app`, a role that can add evidence but never change or delete it, and can't alter the schema. Only the `migrate` job holds the owner's connection: it creates the schema and the role, then exits. Run it before the API and worker start on a new image (step 6 below, and the deploy workflow does it for you).
 
 ## What you need
 
@@ -47,7 +49,13 @@ The demo replays recorded model responses. Nothing here holds a model key, so th
    terraform -chdir=infra/terraform apply
    ```
 
-6. **Check it.** The role keys are in Key Vault. Each secret has the form `name:key`; the check script wants only the part after the colon.
+6. **Create the schema and the app role.** The API and worker can't start without them. This runs the `migrate` job and waits for it.
+
+   ```bash
+   scripts/cloud_migrate.sh "$(terraform -chdir=infra/terraform output -raw resource_group)"
+   ```
+
+7. **Check it.** The role keys are in Key Vault. Each secret has the form `name:key`; the check script wants only the part after the colon.
 
    ```bash
    cd infra/terraform
@@ -62,7 +70,11 @@ The demo replays recorded model responses. Nothing here holds a model key, so th
 
 ## Updating the platform
 
-After the first deploy, `.github/workflows/deploy.yml` (run it from the Actions tab) builds a new platform image and rolls it out to the api, worker and tool-gateway apps. It needs an Azure identity that GitHub can sign in as, through OpenID Connect, and five repository variables. Until those exist it skips. Terraform ignores image changes on those three apps, so `terraform apply` doesn't roll them back.
+After the first deploy, `.github/workflows/deploy.yml` (run it from the Actions tab) builds a new platform image, runs the `migrate` job on it, and rolls it out to the api, worker and tool-gateway apps. If the migration fails, nothing is rolled out. It needs an Azure identity that GitHub can sign in as, through OpenID Connect, and five repository variables. Until those exist it skips. Terraform ignores image changes on those three apps and the job, so `terraform apply` doesn't roll them back.
+
+## Rotating keys
+
+Key Vault holds two keys the apps use to protect records: `evidence-seal-key` seals the evidence log (ADR 0019), and `webhook-signing-key` derives each webhook's secret (ADR 0020). They are separate, so a leak of one does not give away the other. To rotate one, add a secret holding the old value (`evidence-seal-keys-retired` or `webhook-signing-keys-retired`), pass it to the API and worker as `EVIDENCE_SEAL_KEYS_RETIRED` or `WEBHOOK_SIGNING_KEYS_RETIRED`, then put a new value in the key's own secret and restart both apps. Old evidence keeps verifying under the retired seal key. Webhook receivers keep working until they register again. Never list a key that may have leaked as retired: whoever holds it could seal a forged record.
 
 ## Tearing it down
 
@@ -81,8 +93,9 @@ This removes everything, including the database and Key Vault. The demo holds on
 
 ## Not yet verified in Azure
 
-These three can only be confirmed by the first real deployment:
+These four can only be confirmed by the first real deployment:
 
+- **The migrate job can create the `axiom_app` role.** The server's admin login should be allowed to create roles; if not, the job's log says so.
 - **The worker's KEDA rule reaches the private database.**
 - **The gateway can write its log to the file share.** It runs as a non-root user.
 - **GKN, Regulus and the gateway accept the Host header that Container Apps sends.** `MCP_ALLOWED_HOSTS` lists both the app name and the app's internal domain name.

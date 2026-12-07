@@ -42,12 +42,13 @@ GATEWAY_STEPS = (
     "model_review.provisions",
 )
 # EVIDENCE_SEAL_KEY seals the evidence log (ADR 0019): the API and worker get it, the
-# database never does.
+# database never does. WEBHOOK_SIGNING_KEY is a separate key for webhook secrets (ADR 0020).
 SECRETS = (
     "GKN_MCP_SECRET",
     "REGULUS_MCP_SECRET",
     "TOOL_GATEWAY_OPERATOR_TOKEN",
     "EVIDENCE_SEAL_KEY",
+    "WEBHOOK_SIGNING_KEY",
 )
 REQUIRED = (*SECRETS, "TOOL_GATEWAY_TOKENS", *ROLES)
 

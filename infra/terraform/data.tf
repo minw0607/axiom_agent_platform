@@ -20,6 +20,13 @@ resource "random_password" "db" {
   special = false
 }
 
+# The restricted role the API and worker connect as (ADR 0021). The migrate job creates it, or
+# updates its password, on every run.
+resource "random_password" "app_db" {
+  length  = 40
+  special = false
+}
+
 resource "azurerm_postgresql_flexible_server" "this" {
   name                          = "psql-${local.name}"
   location                      = azurerm_resource_group.this.location
@@ -70,18 +77,28 @@ locals {
     "tool-gateway-operator-token",
     # Seals the evidence log (ADR 0019); the API and worker hold it, the database never does.
     "evidence-seal-key",
+    # Each webhook's secret derives from it (ADR 0020). Never the seal key.
+    "webhook-signing-key",
   ]
+  db_host = azurerm_postgresql_flexible_server.this.fqdn
   secret_names = concat(
-    ["database-url", "tool-gateway-tokens"],
+    ["database-url", "app-database-url", "tool-gateway-tokens"],
     [for role in keys(local.roles) : "${role}-api-keys"],
     local.service_secrets,
   )
   secret_values = merge(
     {
+      # The owner's connection: only the migrate job holds it.
       "database-url" = format(
         "postgresql://axiom:%s@%s:5432/axiom?sslmode=require",
         random_password.db.result,
-        azurerm_postgresql_flexible_server.this.fqdn,
+        local.db_host,
+      )
+      # The restricted app role: the API, the worker and the worker's scale rule.
+      "app-database-url" = format(
+        "postgresql://axiom_app:%s@%s:5432/axiom?sslmode=require",
+        random_password.app_db.result,
+        local.db_host,
       )
       "tool-gateway-tokens" = join(",", [
         for step in local.gateway_steps : "${step}:${random_password.step[step].result}"

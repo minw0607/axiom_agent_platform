@@ -17,7 +17,7 @@ from axiom.api.app import create_app
 from axiom.jobs.store import InMemoryJobStore
 from axiom.jobs.worker import build_context, run_once
 from axiom.webhooks import delivery as delivery_module
-from axiom.webhooks.delivery import RETRY_SECONDS, deliver_due, https_sender
+from axiom.webhooks.delivery import RETRY_SECONDS, body_and_headers, deliver_due, https_sender
 from axiom.webhooks.destination import (
     Destination,
     DestinationRefused,
@@ -25,12 +25,14 @@ from axiom.webhooks.destination import (
     parse,
     public_addresses,
 )
+from axiom.webhooks.models import Delivery, Webhook
 from axiom.webhooks.signing import HEADER, signature, verify, webhook_secret
 from test_api import KEYS, SETTINGS_WITH_KEYS, submit
 
 HOSTS = frozenset({"hooks.example.com"})
 KEY = "server-key-for-tests"
-ON = replace(SETTINGS_WITH_KEYS, webhook_hosts=HOSTS, evidence_seal_key=KEY)
+SEAL = "seal-key-for-tests"
+ON = replace(SETTINGS_WITH_KEYS, webhook_hosts=HOSTS, webhook_signing_key=KEY)
 PUBLIC = "93.184.216.34"
 
 
@@ -149,12 +151,55 @@ def test_signatures_verify_and_tampering_fails() -> None:
     assert not verify(secret, "garbage", b"", now=1_000)
 
 
+def test_after_a_rotation_both_the_old_and_the_new_secret_verify() -> None:
+    new, old = webhook_secret(KEY, "whk_1"), webhook_secret("retired-key", "whk_1")
+    header = signature(new, 1_000, b"{}", old)
+    assert header.count("v1=") == 2
+    assert verify(new, header, b"{}", now=1_000) and verify(old, header, b"{}", now=1_000)
+    assert not verify(webhook_secret("third-key", "whk_1"), header, b"{}", now=1_000)
+    # One timestamp only: a second t= cannot widen the replay window.
+    assert not verify(new, header.replace("t=1000", "t=1000,t=5"), b"{}", now=1_000)
+    assert not verify(new, "t=1000", b"{}", now=1_000)
+
+
+def test_deliveries_sign_with_the_retired_keys_too() -> None:
+    webhook = Webhook(
+        webhook_id="whk_1",
+        owner="rm",
+        role="submitter",
+        url="https://hooks.example.com/axiom",
+        events=["awaiting_review"],
+        created_at=datetime.now(UTC),
+    )
+    now = datetime.now(UTC)
+    delivery = Delivery(
+        delivery_id="dlv_1",
+        webhook_id="whk_1",
+        job_id="job_1",
+        app_id="credit_memo",
+        status="awaiting_review",
+        created_at=now,
+        updated_at=now,
+    )
+    body, headers = body_and_headers(delivery, webhook, KEY, 1_000, ("retired-key",))
+    for key in (KEY, "retired-key"):
+        assert verify(webhook_secret(key, "whk_1"), headers[HEADER], body, now=1_000), key
+
+
+def test_the_signing_key_is_never_a_seal_key() -> None:
+    for seal, retired in ((KEY, ()), ("other", (KEY,))):
+        with pytest.raises(ValueError, match="must not be an evidence seal key"):
+            replace(ON, evidence_seal_key=seal, evidence_seal_keys_retired=retired)
+    with pytest.raises(ValueError, match="also listed as retired"):
+        replace(ON, webhook_signing_keys_retired=(KEY,))
+
+
 # Routes -----------------------------------------------------------------------------------
 
 
 @pytest.fixture
 def store() -> InMemoryJobStore:
-    return InMemoryJobStore(seal_key=KEY)
+    return InMemoryJobStore(seal_key=SEAL)
 
 
 @pytest.fixture
@@ -169,7 +214,7 @@ def register(client: TestClient, who: str = "submitter", **body: Any):  # type: 
 
 
 def test_webhooks_are_off_without_hosts_or_a_key(store: InMemoryJobStore) -> None:
-    for settings in (SETTINGS_WITH_KEYS, replace(ON, evidence_seal_key=None)):
+    for settings in (SETTINGS_WITH_KEYS, replace(ON, webhook_signing_key=None)):
         with TestClient(create_app(settings, store)) as c:
             r = register(c)
             assert r.status_code == 403 and r.json()["type"].endswith("#webhooks-not-enabled")

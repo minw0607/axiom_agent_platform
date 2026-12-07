@@ -117,8 +117,14 @@ def test_the_wrapper_runs_the_command_without_a_keys_file(tmp_path: Path) -> Non
 
 # What each container may take from the generated file (ADR 0014).
 CONTAINER_KEYS = {
-    "api": {"SUBMITTER_API_KEYS", "REVIEWER_API_KEYS", "AUDITOR_API_KEYS", "EVIDENCE_SEAL_KEY"},
-    "worker": {"TOOL_GATEWAY_TOKENS", "EVIDENCE_SEAL_KEY"},
+    "api": {
+        "SUBMITTER_API_KEYS",
+        "REVIEWER_API_KEYS",
+        "AUDITOR_API_KEYS",
+        "EVIDENCE_SEAL_KEY",
+        "WEBHOOK_SIGNING_KEY",
+    },
+    "worker": {"TOOL_GATEWAY_TOKENS", "EVIDENCE_SEAL_KEY", "WEBHOOK_SIGNING_KEY"},
     "tool-gateway": {
         "TOOL_GATEWAY_TOKENS",
         "TOOL_GATEWAY_OPERATOR_TOKEN",
