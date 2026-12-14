@@ -115,6 +115,8 @@ A retrieval for job A returns job B's documents, so another borrower's data appe
 | Isolation test in GKN's suite and in the Gate 1 check | **Built**, passing |
 | The platform takes job_id from graph state, never from model output; the model cannot name another job | **Built** W3 |
 | delete_job removes a job's documents when the job closes | **Built** (tool); call from workflow planned W4 |
+| Split-canary tests: one job's retrieval, directly and through the gateway, never returns another job's codename; every retrieval in a memo run names its own job with a query fixed in code | **Built** Dec 13 ([ADR 0022](adr/0022-platform-isolation-suite.md), PIS-02) |
+| The gateway binds each call to the job it serves | **Open** (PIS-02): a step's token may retrieve for any job ID, so a compromised worker could read another job's documents through the gateway. Needs a token per job. Recorded as a strict xfail test |
 
 ### T-03 · MCP tool poisoning and tool-service compromise
 A tampered or impersonated MCP service returns results that contain instructions, false references or altered policy text, or exposes tools beyond what was expected.
@@ -127,6 +129,8 @@ A tampered or impersonated MCP service returns results that contain instructions
 | Every tool call, allowed, refused or failed, is logged by the gateway (hash-chained, fingerprints only) and recorded as a `tool_call` event in the memo's evidence chain | **Built** W7 |
 | Host-header checking against an allow-list (DNS-rebinding protection) | **Built** |
 | Ports bound to 127.0.0.1 only (only the API, the gateway and the observability tools publish one) | **Built** |
+| The tool services sit on a network of their own that only the gateway joins, so no other container can connect to them | **Built** Dec 13 (PIS-04): before, every container shared one network and only the services' secrets kept others out. Checked in the compose file and from inside the running containers. In the cloud, apps in one Container Apps environment can still reach each other: **open** |
+| The gateway refuses a request with more than one `Authorization` header | **Built** Dec 13 (PIS-09): its check read the last header and the tool call the first |
 | Images built from pinned release tags (Regulus `v0.2.1`, GKN `v0.2.0`), not branches | **Built** |
 | Regulus runs offline from committed snapshots; no network fetch at startup | **Built** |
 | Reference collections are read-only through MCP; only job collections accept writes | **Built** |
@@ -170,7 +174,7 @@ A submitter approves their own job, or someone without the reviewer role approve
 | Control | Status |
 |---|---|
 | Role-scoped API keys: submitter, reviewer, auditor | **Built** W3; since Dec 1 the API refuses to start if one key is listed under two roles |
-| The reviewer identity comes from the authenticated key, never from the request body | **Built** W4 |
+| The reviewer identity comes from the authenticated key, never from the request body | **Built** W4; Dec 13 (PIS-07): identity headers are ignored, and a request with two `X-API-Key` headers is refused (it used to act as the first) |
 | The API rejects approval when reviewer = submitter; contract test | **Built** W4 |
 | Both identities recorded in the evidence log | **Built** W4 |
 
