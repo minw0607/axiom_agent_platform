@@ -215,8 +215,10 @@ class TokenAuth:
         if scope["path"] == "/healthz":
             await _send_json(send, 200, b'{"status":"ok"}')
             return
-        headers = dict(scope.get("headers") or [])
-        supplied = headers.get(b"authorization", b"").decode("latin-1")
+        # Exactly one Authorization header. With two, this check and the tool call could each
+        # read a different one, so the caller checked here might not be the caller logged.
+        supplied_all = [v for k, v in scope.get("headers") or [] if k.lower() == b"authorization"]
+        supplied = supplied_all[0].decode("latin-1") if len(supplied_all) == 1 else ""
         if self.gateway.caller_for(supplied) is None:
             await _send_json(send, 401, b'{"error":"unauthorized"}')
             return

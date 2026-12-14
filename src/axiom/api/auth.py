@@ -58,6 +58,12 @@ def authenticate(settings: Settings, presented: str | None) -> Principal:
 def require(*roles: Role):  # type: ignore[no-untyped-def]
     def dependency(request: Request, key: str | None = Security(API_KEY)) -> Principal:
         settings: Settings = request.app.state.settings
+        # One request, one identity: with two keys there is no safe way to pick one, so a
+        # request carrying more than one is refused rather than resolved (PIS-07).
+        if len(request.headers.getlist("x-api-key")) > 1:
+            raise Problem(
+                401, "unauthorized", "Send one API key", "This request has more than one X-API-Key."
+            )
         principal = authenticate(settings, key)
         # Counted after authentication, so only real keys have buckets, and before the role
         # check, so a key probing routes it may not use spends its allowance too.
