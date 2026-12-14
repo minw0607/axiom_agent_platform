@@ -77,12 +77,14 @@ def test_tool_error_is_raised(server_url: str) -> None:
         asyncio.run(client.call("refuse", {"reason": "not allowed"}))
 
 
+@pytest.mark.pis("PIS-04")
 def test_wrong_secret_is_rejected(server_url: str) -> None:
     client = MCPToolClient(server_url, "wrong")
     with pytest.raises(Exception):  # noqa: B017 - the transport surfaces the 401 as an error
         asyncio.run(client.list_tools())
 
 
+@pytest.mark.pis("PIS-04")
 def test_secret_is_required() -> None:
     with pytest.raises(ValueError):
         MCPToolClient("http://localhost/mcp", "")

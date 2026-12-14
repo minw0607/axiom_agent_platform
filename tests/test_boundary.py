@@ -5,6 +5,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 SRC = Path(__file__).resolve().parents[1] / "src" / "axiom"
 
 
@@ -43,6 +45,7 @@ def test_the_api_and_worker_are_core_modules() -> None:
     assert {"api/app.py", "api/jobs.py", "jobs/worker.py", "core/registry.py"} <= scanned
 
 
+@pytest.mark.pis("PIS-11")
 def test_an_app_never_imports_another_app() -> None:
     """Shared code belongs in the core, so apps stay independent of one another."""
     apps = SRC / "apps"

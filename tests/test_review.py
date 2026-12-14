@@ -164,6 +164,7 @@ def test_two_revisions_then_only_approve_or_reject(
 # Who may decide ---------------------------------------------------------------------------
 
 
+@pytest.mark.pis("PIS-07")
 def test_the_submitter_cannot_review_their_own_job(
     client: TestClient, store: InMemoryJobStore
 ) -> None:
@@ -176,6 +177,7 @@ def test_the_submitter_cannot_review_their_own_job(
     assert event_types(store, job_id) == before
 
 
+@pytest.mark.pis("PIS-07")
 @pytest.mark.parametrize("who", ["submitter", "auditor"])
 def test_only_the_reviewer_role_can_review(
     client: TestClient, store: InMemoryJobStore, who: str

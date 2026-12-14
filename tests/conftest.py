@@ -15,6 +15,21 @@ from axiom.router.router import AliasTarget, ModelRouter, RoutingPolicy
 from axiom.router.types import ModelAdapter, ModelRequest, ModelResponse
 from axiom.settings import Settings
 
+SCENARIOS = Path(__file__).resolve().parents[1] / "evals" / "platform_isolation" / "scenarios.yaml"
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Every `pis` marker names scenarios in the registry, so a typo can't hide a test."""
+    import yaml
+
+    known = set(yaml.safe_load(SCENARIOS.read_text())["scenarios"])
+    for item in items:
+        for mark in item.iter_markers("pis"):
+            unknown = sorted(set(mark.args) - known) if mark.args else ["(none given)"]
+            if unknown:
+                raise pytest.UsageError(f"{item.nodeid}: unknown pis scenario {unknown}")
+
+
 # Tests replay scripted recordings (built from ground truth), so their results never depend on
 # a model's judgment. The demo replays the live recordings in data/recorded/.
 SCRIPTED_RECORDINGS = Path(__file__).parent / "fixtures" / "recorded"

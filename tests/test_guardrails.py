@@ -217,6 +217,7 @@ def work(store: InMemoryJobStore, settings=SETTINGS_WITH_KEYS) -> None:  # type:
         pass
 
 
+@pytest.mark.pis("PIS-06")
 def test_every_guardrail_result_reaches_the_evidence_log_and_bundle(
     store: InMemoryJobStore,
 ) -> None:

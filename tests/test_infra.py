@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 TF = Path(__file__).resolve().parents[1] / "infra" / "terraform"
 APPS = (TF / "apps.tf").read_text()
 DATA = (TF / "data.tf").read_text()
@@ -80,6 +82,7 @@ def test_the_api_and_worker_get_separate_seal_and_webhook_keys() -> None:
     assert '"evidence-seal-key"' in DATA and '"webhook-signing-key"' in DATA
 
 
+@pytest.mark.pis("PIS-04")
 def test_no_other_app_gets_a_key_that_protects_records() -> None:
     for name, body in APP_BLOCKS.items():
         if name in ("api", "worker"):

@@ -43,6 +43,7 @@ def test_a_key_is_required(client: TestClient) -> None:
     assert client.get("/v1/dashboard").status_code == 401
 
 
+@pytest.mark.pis("PIS-01")
 def test_the_relationship_manager_sees_only_their_own_requests(
     client: TestClient, store: InMemoryJobStore
 ) -> None:
@@ -121,6 +122,7 @@ def test_the_auditor_sees_decisions_and_a_broken_chain(
     )
 
 
+@pytest.mark.pis("PIS-12")
 def test_the_dashboard_names_no_people(client: TestClient, store: InMemoryJobStore) -> None:
     job_id = submit(client, "pkg-01").json()["job_id"]
     work(store)

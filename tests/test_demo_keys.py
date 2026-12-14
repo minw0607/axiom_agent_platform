@@ -6,6 +6,7 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 from axiom.demo_keys import GATEWAY_STEPS, REQUIRED, ROLES, SECRETS, ensure, read, summary
@@ -136,6 +137,7 @@ CONTAINER_KEYS = {
 }
 
 
+@pytest.mark.pis("PIS-04", "PIS-12")
 def test_every_service_that_needs_a_secret_starts_after_the_keys_exist() -> None:
     compose = yaml.safe_load((REPO / "docker-compose.yml").read_text())
     for name, wanted in CONTAINER_KEYS.items():
@@ -153,6 +155,7 @@ def test_every_service_that_needs_a_secret_starts_after_the_keys_exist() -> None
     assert ":?" not in (REPO / "docker-compose.yml").read_text()
 
 
+@pytest.mark.pis("PIS-04")
 def test_only_the_migration_holds_the_database_owners_connection() -> None:
     # ADR 0021: the API and worker connect as the restricted app role and never migrate;
     # they start only after the migration has finished.

@@ -164,6 +164,7 @@ def test_a_citation_resolves_to_the_submitted_document(
     assert r.json()["kind"] == "line" and r.json()["fingerprint"] == "matches"
 
 
+@pytest.mark.pis("PIS-01", "PIS-11")
 def test_the_apps_jobs_stay_apart(client: TestClient, store: InMemoryJobStore) -> None:
     job_id = submit(client, key="k-a")
     for path in (f"/v1/apps/credit_memo/jobs/{job_id}", f"/v1/memos/{job_id}"):

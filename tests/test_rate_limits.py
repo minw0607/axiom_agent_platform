@@ -58,6 +58,7 @@ def client(clock: Clock) -> Iterator[TestClient]:
         yield c
 
 
+@pytest.mark.pis("PIS-08")
 def test_writes_past_the_limit_get_429_with_retry_after(client: TestClient, clock: Clock) -> None:
     assert submit(client, key="k-1").status_code == 202
     assert submit(client, key="k-2").status_code == 202

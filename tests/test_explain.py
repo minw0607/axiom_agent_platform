@@ -106,6 +106,7 @@ def test_a_citation_that_does_not_resolve_is_not_found(
     assert r.status_code == 404 and r.json()["type"].endswith("source-not-found")
 
 
+@pytest.mark.pis("PIS-01")
 def test_a_submitter_cannot_read_another_submitters_sources(
     client: TestClient, store: InMemoryJobStore
 ) -> None:

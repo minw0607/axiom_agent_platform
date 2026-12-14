@@ -197,6 +197,7 @@ def test_the_store_seals_every_event_it_writes(client: TestClient, store: InMemo
     }
 
 
+@pytest.mark.pis("PIS-06")
 def test_the_api_reports_a_forged_chain(client: TestClient, store: InMemoryJobStore) -> None:
     job_id = _drafted(client, store)
     events = store.evidence[job_id]
@@ -206,6 +207,7 @@ def test_the_api_reports_a_forged_chain(client: TestClient, store: InMemoryJobSt
     assert chain_check["verified"] is False and chain_check["sealed"] == "broken"
 
 
+@pytest.mark.pis("PIS-06")
 def test_the_api_reports_a_chain_cut_short(client: TestClient, store: InMemoryJobStore) -> None:
     job_id = _drafted(client, store)
     del store.evidence[job_id][-1]  # drop job_awaiting_review

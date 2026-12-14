@@ -84,6 +84,7 @@ def test_apps_are_listed_with_their_role_names(client: TestClient) -> None:
     assert client.get("/v1/apps").status_code == 401
 
 
+@pytest.mark.pis("PIS-11")
 def test_a_job_submitted_on_the_app_route_runs_and_is_the_same_job_on_v1_memos(
     client: TestClient, store: InMemoryJobStore
 ) -> None:
@@ -104,6 +105,7 @@ def test_a_job_submitted_on_the_app_route_runs_and_is_the_same_job_on_v1_memos(
     assert events[0]["payload"]["app_id"] == "credit_memo"
 
 
+@pytest.mark.pis("PIS-01")
 def test_another_apps_job_is_not_found_on_the_credit_memo_routes(
     client: TestClient, store: InMemoryJobStore
 ) -> None:

@@ -35,6 +35,7 @@ def client(store: InMemoryJobStore) -> Iterator[TestClient]:
 # relationship manager. The settings refuse to start instead (fail closed).
 
 
+@pytest.mark.pis("PIS-07")
 def test_a_key_listed_under_two_roles_is_refused() -> None:
     with pytest.raises(ValueError, match="more than one role"):
         replace(SETTINGS_WITH_KEYS, reviewer_keys={KEYS["submitter"]: "co-casey"})
@@ -62,6 +63,7 @@ def _chunks(total: int, size: int = 8192) -> Iterator[bytes]:
         sent += size
 
 
+@pytest.mark.pis("PIS-08")
 def test_a_chunked_body_over_the_limit_is_rejected(
     client: TestClient, store: InMemoryJobStore
 ) -> None:

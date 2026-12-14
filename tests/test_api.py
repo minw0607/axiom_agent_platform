@@ -90,6 +90,7 @@ def test_polling_returns_a_draft_with_sourced_figures(
     assert all(c["citations"] for c in memo["sections"][1]["claims"])
 
 
+@pytest.mark.pis("PIS-12")
 def test_responses_never_name_models_agents_or_prompts(
     client: TestClient, store: InMemoryJobStore
 ) -> None:
@@ -127,6 +128,7 @@ def test_same_key_different_body_is_rejected(client: TestClient) -> None:
     assert r.json()["type"].endswith("#idempotency-key-reused")
 
 
+@pytest.mark.pis("PIS-01")
 def test_keys_are_scoped_per_submitter(client: TestClient) -> None:
     a = submit(client, key="shared", who="submitter")
     b = submit(client, key="shared", who="other", package_id="pkg-02")
@@ -151,6 +153,7 @@ def test_missing_idempotency_key_is_a_problem(client: TestClient) -> None:
         ({"X-API-Key": KEYS["auditor"]}, 403, "forbidden"),
     ],
 )
+@pytest.mark.pis("PIS-07")
 def test_only_submitters_can_submit(
     client: TestClient, headers: dict[str, str], status: int, slug: str
 ) -> None:
@@ -161,6 +164,7 @@ def test_only_submitters_can_submit(
     assert r.json()["type"].endswith(f"#{slug}")
 
 
+@pytest.mark.pis("PIS-08")
 def test_unknown_and_malformed_packages(client: TestClient) -> None:
     assert submit(client, package_id="pkg-99").json()["type"].endswith("#unknown-package")
     r = submit(client, package_id="../../etc/passwd", key="k-2")
@@ -168,6 +172,7 @@ def test_unknown_and_malformed_packages(client: TestClient) -> None:
     assert r.json()["type"].endswith("#invalid-request")
 
 
+@pytest.mark.pis("PIS-07", "PIS-08")
 def test_extra_fields_are_rejected(client: TestClient) -> None:
     r = client.post(
         "/v1/memos",
@@ -177,6 +182,7 @@ def test_extra_fields_are_rejected(client: TestClient) -> None:
     assert r.status_code == 422
 
 
+@pytest.mark.pis("PIS-01")
 def test_submitters_see_only_their_own_jobs(client: TestClient) -> None:
     job_id = submit(client).json()["job_id"]
     assert (
@@ -188,12 +194,14 @@ def test_submitters_see_only_their_own_jobs(client: TestClient) -> None:
     )
 
 
+@pytest.mark.pis("PIS-01")
 def test_unknown_job_is_a_problem(client: TestClient) -> None:
     r = client.get("/v1/memos/job_nope", headers={"X-API-Key": KEYS["auditor"]})
     assert r.status_code == 404
     assert r.headers["content-type"] == PROBLEM
 
 
+@pytest.mark.pis("PIS-08")
 def test_oversized_body_is_rejected(client: TestClient) -> None:
     r = client.post(
         "/v1/memos",
@@ -208,6 +216,7 @@ def test_oversized_body_is_rejected(client: TestClient) -> None:
     assert r.json()["type"].endswith("#payload-too-large")
 
 
+@pytest.mark.pis("PIS-05", "PIS-12")
 def test_failed_job_reports_only_a_public_reason(
     client: TestClient, store: InMemoryJobStore
 ) -> None:
@@ -228,6 +237,7 @@ def test_health_and_ready(client: TestClient) -> None:
     assert client.get("/v1/ready").json() == {"status": "ready"}
 
 
+@pytest.mark.pis("PIS-12")
 def test_openapi_documents_the_contract(client: TestClient) -> None:
     spec = client.get("/openapi.json").json()
     assert "/v1/memos" in spec["paths"]
@@ -237,6 +247,7 @@ def test_openapi_documents_the_contract(client: TestClient) -> None:
 # Evidence bundle -------------------------------------------------------------------
 
 
+@pytest.mark.pis("PIS-01", "PIS-12")
 @pytest.mark.parametrize("who", ["submitter", "reviewer"])
 def test_evidence_is_for_auditors_only(client: TestClient, who: str) -> None:
     job_id = submit(client).json()["job_id"]
@@ -245,6 +256,7 @@ def test_evidence_is_for_auditors_only(client: TestClient, who: str) -> None:
     assert r.json()["type"].endswith("#forbidden")
 
 
+@pytest.mark.pis("PIS-06")
 def test_evidence_bundle_reconstructs_the_run(client: TestClient, store: InMemoryJobStore) -> None:
     job_id = submit(client).json()["job_id"]
     work(store)
@@ -273,6 +285,7 @@ def test_evidence_bundle_reconstructs_the_run(client: TestClient, store: InMemor
     assert bundle["events"][0]["type"] == "job_submitted"
 
 
+@pytest.mark.pis("PIS-06")
 def test_evidence_shows_a_tampered_chain(client: TestClient, store: InMemoryJobStore) -> None:
     job_id = submit(client).json()["job_id"]
     work(store)

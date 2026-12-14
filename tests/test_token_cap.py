@@ -68,6 +68,7 @@ def _client(settings: Settings, store: InMemoryJobStore) -> Iterator[TestClient]
         yield c
 
 
+@pytest.mark.pis("PIS-11")
 def test_a_job_past_its_cap_fails_with_token_cap_reached(store: InMemoryJobStore) -> None:
     capped = replace(LIVE, job_token_cap=1000)
     for c in _client(capped, store):

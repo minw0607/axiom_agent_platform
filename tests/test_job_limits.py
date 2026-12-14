@@ -38,6 +38,7 @@ async def _hang(*args: Any, **kwargs: Any) -> Any:
     await asyncio.sleep(30)
 
 
+@pytest.mark.pis("PIS-11")
 def test_a_run_past_the_time_limit_fails_with_job_timeout(
     client: TestClient, store: InMemoryJobStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -93,6 +94,7 @@ def _running(store: InMemoryJobStore, client: TestClient, key: str) -> str:
     return job_id
 
 
+@pytest.mark.pis("PIS-11")
 def test_a_lost_running_job_fails_with_worker_lost(
     client: TestClient, store: InMemoryJobStore
 ) -> None:
@@ -109,6 +111,7 @@ def test_a_lost_running_job_fails_with_worker_lost(
     assert store.jobs[waiting].status == "queued"
 
 
+@pytest.mark.pis("PIS-11")
 def test_the_worker_reaps_only_after_the_time_limit_and_a_grace_period(
     client: TestClient, store: InMemoryJobStore
 ) -> None:
