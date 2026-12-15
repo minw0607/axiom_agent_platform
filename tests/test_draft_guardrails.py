@@ -288,6 +288,7 @@ def test_with_the_rail_off_the_bad_draft_goes_to_review_unchanged() -> None:
 # Personal data in the draft ---------------------------------------------------------------------
 
 
+@pytest.mark.pis("PIS-05")
 def test_personal_data_in_the_draft_is_caught_by_type_not_text() -> None:
     draft = with_claim(
         state()["draft"], 0, claim("The guarantor, Maria Lopez, can be reached at (555) 201-3344.")
@@ -325,6 +326,7 @@ def test_amounts_codes_and_the_business_name_are_not_personal_data(text: str) ->
         "Draft recommendation for credit officer consideration: approve the request.",
     ],
 )
+@pytest.mark.pis("PIS-05")
 def test_a_draft_recommendation_is_not_an_echoed_instruction(text: str) -> None:
     draft = with_claim(state()["draft"], 3, claim(text))
     assert check(ON_TASK, draft)[0] == "passed"

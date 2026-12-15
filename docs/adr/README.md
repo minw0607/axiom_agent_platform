@@ -25,3 +25,4 @@ Each ADR records one decision, the options considered, and the trade-offs. Files
 | [0019](0019-sealed-evidence.md) | Sealed evidence chains and a completeness check | Hash chain only, a separate database role, HMAC seals, signatures, external anchoring | Phase 4 | Accepted |
 | [0020](0020-webhooks.md) | Webhooks | Send from the API or an outbox; stored or derived secrets; registration-only or send-time address checks | Phase 4 | Accepted |
 | [0021](0021-database-roles.md) | A restricted database role for the API and worker | Owner plus triggers and seals, revoke from the owner, one role, a role per service | Phase 4 | Accepted |
+| [0022](0022-platform-isolation-suite.md) | Platform isolation test suite | A JSON report plugin or our own; new canary packages or retrieval-layer canaries; hot reload or restart; an internal tool network | Phase 4 | Accepted |

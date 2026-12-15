@@ -165,6 +165,10 @@ def create_app(settings: Settings | None = None, store: JobStore | None = None) 
         response = await call_next(request)
         if request.url.path.startswith("/review"):
             response.headers.update(REVIEW_PAGE_HEADERS)
+        else:
+            # API responses carry document text. A browser must take them for what they say
+            # they are (JSON), never sniff them into HTML (PIS-10).
+            response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
     app.add_middleware(ChunkedBodyLimit)

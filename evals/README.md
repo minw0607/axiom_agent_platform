@@ -17,6 +17,13 @@ The rules (`every`, `mean`, `rate`, with named exceptions) know nothing about le
 
 **Built (Nov 20): model documentation review (app 2), keyless.** [`model_review/`](model_review/README.md): its golden set (six packages, each `ground_truth.json` the answer key), its attack set (9 cases), and two suites in the release gate, `model_review_golden` and `model_review_attacks`. `gate.py` runs them with the credit memo's suites, on scripted answers, so they test the pipeline and the scoring. Step 3b ran it live twice and set its live thresholds (`gate.py --live --model-review`, on demand; [ADR 0017](../docs/adr/0017-model-review-live-thresholds.md)). Step 3c's recording run, scored on the v2 answer key, passed them all.
 
+**Built (Dec 13): platform isolation.** [`platform_isolation/`](platform_isolation/): twelve scenarios in `scenarios.yaml`, and a harness that runs every test marked `@pytest.mark.pis` and writes [`v1/results.md`](platform_isolation/v1/results.md). `--check` fails on a failing test or stale results (CI runs it); `--stack` adds the live containment checks against the compose stack ([ADR 0022](../docs/adr/0022-platform-isolation-suite.md), [map](../docs/platform-isolation.md)).
+
+```bash
+uv run pytest -m pis                                   # the suite, no keys
+uv run python evals/platform_isolation/harness.py      # rewrite v1/results.*
+```
+
 **Built (week 5):** [`adversarial/`](adversarial/): adversarial set v1, 20 synthetic attacks (injected instructions, personal data, and model output that followed an injection), and a harness that runs them in demo mode with every guardrail on and with every one off. `uv run python evals/adversarial/harness.py` rewrites [`v1/results.md`](adversarial/v1/results.md); a test fails if the committed results go stale or a case stops meeting its expectation.
 
 **Built (week 6), draft:** [`golden/v1/answers.md`](golden/v1/answers.md), the golden set's expected answers for 25 packages, written out for review. The answers themselves live in each package's `ground_truth.json`.

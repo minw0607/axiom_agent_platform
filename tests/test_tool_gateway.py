@@ -51,6 +51,7 @@ SECRETS = {"gkn": "gkn-secret", "regulus": "regulus-secret"}
 # The rules -----------------------------------------------------------------------------------
 
 
+@pytest.mark.pis("PIS-02", "PIS-09")
 def test_each_step_may_call_only_its_own_tool_and_collection() -> None:
     policy = load_policy(POLICY_FILE)
     job = {"query": "q", "job_id": "j", "k": 1}
@@ -92,6 +93,7 @@ def test_each_step_may_call_only_its_own_tool_and_collection() -> None:
     assert "unknown caller" in policy.check("drafter", "retrieve_evidence", job)
 
 
+@pytest.mark.pis("PIS-09")
 def test_the_rules_cover_every_workflow_step_and_never_offer_unused_tools() -> None:
     policy = load_policy(POLICY_FILE)
     assert set(GATEWAY_STEPS) | {"operator"} == set(policy.callers)
@@ -99,6 +101,7 @@ def test_the_rules_cover_every_workflow_step_and_never_offer_unused_tools() -> N
     assert "delete_job" not in {t for step in GATEWAY_STEPS for t in policy.callers[step]}
 
 
+@pytest.mark.pis("PIS-09")
 def test_a_rule_naming_an_unknown_tool_is_rejected(tmp_path: Path) -> None:
     raw = yaml.safe_load(POLICY_FILE.read_text())
     raw["callers"]["credit_memo.drafter"]["recommend_mitigants"] = {}
@@ -210,6 +213,7 @@ def _client(stack: Stack) -> GatewayClient:
     return GatewayClient(stack.url, TOKENS)
 
 
+@pytest.mark.pis("PIS-04", "PIS-09")
 def test_the_gateway_rejects_a_missing_or_unknown_token(stack: Stack) -> None:
     base = stack.url.rsplit("/mcp", 1)[0]
     assert httpx.get(f"{base}/healthz").status_code == 200
@@ -222,11 +226,13 @@ def test_the_gateway_rejects_a_missing_or_unknown_token(stack: Stack) -> None:
     assert httpx.post(stack.url, json={}, headers=bad).status_code == 401
 
 
+@pytest.mark.pis("PIS-09")
 def test_a_call_with_no_step_is_never_sent(stack: Stack) -> None:
     with pytest.raises(MCPToolError, match="no tool gateway token"):
         asyncio.run(_client(stack).call("delete_job", {"job_id": "j"}))
 
 
+@pytest.mark.pis("PIS-04")
 def test_an_allowed_call_reaches_the_service_with_that_service_secret(stack: Stack) -> None:
     client = _client(stack)
 
@@ -244,6 +250,7 @@ def test_an_allowed_call_reaches_the_service_with_that_service_secret(stack: Sta
     assert call.call_id and call.result_sha256 and not call.error
 
 
+@pytest.mark.pis("PIS-06", "PIS-09")
 def test_a_refused_call_is_recorded_with_its_call_id(stack: Stack) -> None:
     client = _client(stack)
     before = len(stack.seen["gkn"])
@@ -270,6 +277,7 @@ def test_a_refused_call_is_recorded_with_its_call_id(stack: Stack) -> None:
     assert all(logged[c.call_id]["decision"] == "refused" for c in calls)
 
 
+@pytest.mark.pis("PIS-06")
 def test_the_log_is_chained_and_holds_no_raw_arguments(stack: Stack) -> None:
     secret_query = "a phrase that must never be logged"
 
@@ -288,6 +296,7 @@ def test_the_log_is_chained_and_holds_no_raw_arguments(stack: Stack) -> None:
     assert verify_log(broken)[0] is False
 
 
+@pytest.mark.pis("PIS-09")
 def test_a_memo_runs_through_the_gateway_with_each_step_as_itself(stack: Stack) -> None:
     client = _client(stack)
     ctx = demo_context()

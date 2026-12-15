@@ -81,6 +81,7 @@ def test_fallback_on_provider_error(tmp_path: Path) -> None:
     assert decision.alias == "frontier-a"
 
 
+@pytest.mark.pis("PIS-12")
 def test_decision_never_names_a_deployment(tmp_path: Path) -> None:
     r, _ = router(tmp_path, fail_on={"deploy-small"})
     _, decision = asyncio.run(r.complete(request()))
@@ -93,6 +94,7 @@ def test_all_candidates_failing_raises(tmp_path: Path) -> None:
         asyncio.run(r.complete(request()))
 
 
+@pytest.mark.pis("PIS-05")
 def test_unredacted_pii_fails_closed_without_a_local_model(tmp_path: Path) -> None:
     r, fake = router(tmp_path)
     with pytest.raises(FailClosed):

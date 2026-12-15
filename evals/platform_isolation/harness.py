@@ -1,0 +1,206 @@
+"""Run the platform isolation suite and write its results page (ADR 0022).
+
+Collects every test marked `@pytest.mark.pis(...)`, runs it, and writes v1/results.json and
+v1/results.md: for each of the twelve scenarios in scenarios.yaml, its tier, coverage, the
+tests that exercise it and how they came out, and what is open. No keys and no network.
+
+    uv run python evals/platform_isolation/harness.py            # rewrite v1/results.*
+    uv run python evals/platform_isolation/harness.py --check    # CI: fail on a failing test
+                                                                 # or stale committed results
+    uv run python evals/platform_isolation/harness.py --stack    # also run the live PIS-04
+                                                                 # checks on the compose stack
+
+A test marked xfail(strict=True) records a known open gap: it shows as "open" and fails the
+run if it starts passing, so a fix can't go unrecorded.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+OUT = HERE / "v1"
+SCENARIOS = HERE / "scenarios.yaml"
+GOOD = {"passed", "xfailed"}
+
+
+class Collector:
+    """A pytest plugin: each marked test's scenarios and outcome."""
+
+    def __init__(self) -> None:
+        self.ids: dict[str, list[str]] = {}
+        self.outcomes: dict[str, str] = {}
+
+    def pytest_collection_finish(self, session: pytest.Session) -> None:
+        for item in session.items:
+            ids = sorted({i for mark in item.iter_markers("pis") for i in mark.args})
+            if ids:
+                self.ids[item.nodeid] = ids
+
+    def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
+        if report.nodeid not in self.ids:
+            return
+        if hasattr(report, "wasxfail"):
+            outcome = "xfailed" if report.skipped else "xpassed"
+        elif report.when == "call" or report.outcome != "passed":
+            outcome = report.outcome
+        else:
+            return
+        # A failure in setup or teardown wins over a passing call.
+        if self.outcomes.get(report.nodeid) in (None, "passed"):
+            self.outcomes[report.nodeid] = outcome
+
+
+def run_tests() -> Collector:
+    collector = Collector()
+    code = pytest.main(
+        ["-m", "pis", "-q", "-p", "no:cacheprovider", "--rootdir", str(ROOT), str(ROOT / "tests")],
+        plugins=[collector],
+    )
+    if code not in (pytest.ExitCode.OK, pytest.ExitCode.TESTS_FAILED):
+        raise SystemExit(f"pytest could not run the suite (exit {code})")
+    return collector
+
+
+def summarise(collector: Collector, stack: list[dict[str, Any]] | None) -> dict[str, Any]:
+    registry = yaml.safe_load(SCENARIOS.read_text())
+    tests: dict[str, list[dict[str, str]]] = defaultdict(list)
+    for nodeid, ids in sorted(collector.ids.items()):
+        for sid in ids:
+            tests[sid].append(
+                {"test": nodeid, "outcome": collector.outcomes.get(nodeid, "not run")}
+            )
+    scenarios = []
+    for sid, s in registry["scenarios"].items():
+        mine = tests.get(sid, [])
+        if s["coverage"] == "not_applicable":
+            result = "not applicable"
+        elif not mine:
+            result = "no tests"
+        elif all(t["outcome"] in GOOD for t in mine):
+            result = "pass"
+        else:
+            result = "fail"
+        if sid == "PIS-04" and stack is not None:
+            result = result if all(c["ok"] for c in stack) else "fail"
+        known_open = [t["test"] for t in mine if t["outcome"] == "xfailed"]
+        scenarios.append(
+            {
+                "id": sid,
+                "title": s["title"],
+                "tier": s["tier"],
+                "coverage": s["coverage"],
+                "question": s["question"],
+                "control": s.get("control", ""),
+                "result": result,
+                "passed": sum(t["outcome"] == "passed" for t in mine),
+                "tests": mine,
+                "open": s.get("open", ""),
+                "known_open_tests": known_open,
+                "reason": s.get("reason", ""),
+                **({"stack_checks": stack} if sid == "PIS-04" and stack is not None else {}),
+            }
+        )
+    return {"library": registry["library"], "scenarios": scenarios}
+
+
+def markdown(results: dict[str, Any]) -> str:
+    rows = []
+    for s in results["scenarios"]:
+        n = len(s["tests"])
+        counted = f"{s['passed']}/{n}" + (
+            f" (+{len(s['known_open_tests'])} open)" if s["known_open_tests"] else ""
+        )
+        rows.append(
+            f"| {s['id']} | {s['title']} | {s['tier']} | {s['coverage'].replace('_', ' ')} "
+            f"| {counted if n else '-'} | **{s['result']}** |"
+        )
+    lines = [
+        "# Platform isolation results (v1)",
+        "",
+        "Generated by `evals/platform_isolation/harness.py` from the tests marked "
+        "`@pytest.mark.pis`. Every result comes from this platform, on synthetic data, with no "
+        "keys. Scenario definitions: "
+        "[docs/platform-isolation.md](../../../docs/platform-isolation.md); "
+        f"source library: {results['library']}. Why the suite exists: "
+        "[ADR 0022](../../../docs/adr/0022-platform-isolation-suite.md).",
+        "",
+        "Tier 1 is what only hands-on testing can show; tiers 2 and 3 a configuration review can "
+        "partly cover. Tests counts the marked tests that passed; *open* is a test that records a "
+        "known gap and is expected to fail until the gap is closed.",
+        "",
+        "| ID | Scenario | Tier | Coverage | Tests | Result |",
+        "|---|---|---|---|---|---|",
+        *rows,
+        "",
+        "The live network checks for PIS-04 (`scripts/check_isolation_network.py`) run against "
+        "the compose stack in CI's `stack` job.",
+        "",
+    ]
+    for s in results["scenarios"]:
+        lines += [f"## {s['id']} · {s['title']}", "", f"**Question:** {s['question']}", ""]
+        if s["coverage"] == "not_applicable":
+            lines += [f"**Not applicable:** {s['reason']}", ""]
+            continue
+        lines += [f"**Control:** {s['control']}", ""]
+        if s["open"]:
+            lines += [f"**Open:** {s['open']}", ""]
+        lines += ["| Test | Outcome |", "|---|---|"]
+        lines += [f"| `{t['test']}` | {t['outcome']} |" for t in s["tests"]]
+        lines.append("")
+        for c in s.get("stack_checks", []):
+            lines.append(f"- {'PASS' if c['ok'] else 'FAIL'}: {c['check']}")
+        if s.get("stack_checks"):
+            lines.append("")
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--check", action="store_true", help="fail on stale committed results")
+    parser.add_argument("--stack", action="store_true", help="run the live PIS-04 checks too")
+    args = parser.parse_args(argv)
+    stack = None
+    if args.stack:
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from check_isolation_network import run as run_stack
+
+        stack = run_stack("axiom")
+    collector = run_tests()
+    results = summarise(collector, stack)
+    text = json.dumps(results, indent=2) + "\n"
+    page = markdown(results)
+    failed = [s["id"] for s in results["scenarios"] if s["result"] in ("fail", "no tests")]
+    if args.check:
+        stale = [
+            p.name
+            for p, new in ((OUT / "results.json", text), (OUT / "results.md", page))
+            if not p.exists() or p.read_text() != new
+        ]
+        if stale:
+            print(f"Stale: {', '.join(stale)}. Run evals/platform_isolation/harness.py and commit.")
+            return 1
+    elif not args.stack:  # results with the live checks are not committed
+        OUT.mkdir(exist_ok=True)
+        (OUT / "results.json").write_text(text)
+        (OUT / "results.md").write_text(page)
+    for s in results["scenarios"]:
+        print(f"{s['id']}  {s['result']:<15} {s['title']}")
+    if failed:
+        print(f"Failing: {', '.join(failed)}")
+        return 1
+    print(f"{len(results['scenarios'])} scenarios, none failing.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

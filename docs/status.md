@@ -26,6 +26,19 @@ Week 7, Gate 2 passed on a simulated fresh machine. The demo starts with one com
 
 A review of the API, store and worker found three gaps, each now fixed with a regression test: one key listed under two roles silently took the first role it matched (the API now refuses to start); a chunked request body skipped the 64 KiB limit; and a crash while resuming a reviewed job wiped the draft from the job record. Two open T-09 controls are built ([ADR 0018](adr/0018-consumption-limits.md)): per-key rate limits (429 with `Retry-After`) and a time limit per job, with jobs left running by a worker that died failed as `worker_lost` instead of hanging. Then a token cap per job in the router (`token_cap_reached`), which closes T-09, and sealed evidence chains ([ADR 0019](adr/0019-sealed-evidence.md)): each event carries an HMAC under a key the database never holds, and a chain must end with the event its job's status calls for, so a rewritten or truncated record fails the audit check. Model documentation review is now on the review page: an app switcher, a checklist view with each section's adequacy and sources, the draft findings with governance provisions shown by reference, and a dashboard per app (`/v1/dashboard?app_id=`), whose review queue puts critical checklist gaps first. The suite runs its Postgres tests locally as well as in CI, and the whole flow was driven in a browser. Webhooks are built ([ADR 0020](adr/0020-webhooks.md)): signed, sent from an outbox with retries, and off unless an operator allows hosts, with every resolved address checked as public before each send. A model card and a control mapping are published. The API and worker now connect as a database role that can only add evidence and cannot alter the schema; a migration service holds the owner's connection ([ADR 0021](adr/0021-database-roles.md)).
 
+## Platform isolation (Dec 13)
+
+Twelve platform isolation scenarios (`PIS-01` to `PIS-12`), taken from an external test library, are mapped to axiom's controls and tests ([map](platform-isolation.md), [ADR 0022](adr/0022-platform-isolation-suite.md)). 67 existing tests carry a scenario marker, and new tests cover the gaps: existence oracles on every job and webhook route, forged identities, split-canary retrieval through a real gateway, grant revocation by config, planted instructions with the screen off, and rebuilding a job from its evidence alone. CI regenerates the [results](../evals/platform_isolation/v1/results.md) and fails on a failing test or stale results. Its `stack` job checks containment from inside the running containers.
+
+Building the suite found four gaps, each fixed with a test that failed first:
+
+1. A request with two API keys acted as the first key.
+2. The gateway checked one `Authorization` header and acted on another.
+3. Every container could connect to the tool services. They now have a network of their own, shared only with the gateway.
+4. API responses lacked `nosniff`.
+
+Two stay open in the threat model: the gateway doesn't bind a call to a job, and the cloud has no network segmentation. A local denylist check (`scripts/check_denylist.py`) now guards commits for confidential terms.
+
 ## What's next
 
 Toward Gate 3 (CI gates enforced): the live gates need the model keys as GitHub repository secrets, and blocking a merge on a failed gate needs branch protection on `main`. Week 9, cloud deployment, is written but not yet deployed: Terraform for a lean demo that replays recorded model responses, about $28 a month ([ADR 0009](adr/0009-deployment-target.md)). Deploying it needs a personal Azure subscription. The [roadmap](../README.md#-roadmap) shows the phases after that.

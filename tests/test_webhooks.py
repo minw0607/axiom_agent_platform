@@ -62,6 +62,7 @@ def test_registration_accepts_an_allowed_https_url() -> None:
     assert (d.host, d.port, d.path) == ("hooks.example.com", 8443, "/axiom?team=credit")
 
 
+@pytest.mark.pis("PIS-09")
 def test_no_allowed_hosts_refuses_everything() -> None:
     with pytest.raises(DestinationRefused, match="no webhook hosts"):
         parse("https://hooks.example.com/x", frozenset())
@@ -87,6 +88,7 @@ def test_no_allowed_hosts_refuses_everything() -> None:
         "::ffff:127.0.0.1",  # IPv4-mapped loopback
     ],
 )
+@pytest.mark.pis("PIS-09")
 def test_internal_addresses_are_not_public(address: str) -> None:
     assert not is_public(address)
 
@@ -98,6 +100,7 @@ def test_a_public_address_is_public() -> None:
 DEST = Destination(url="https://hooks.example.com/x", host="hooks.example.com", port=443, path="/x")
 
 
+@pytest.mark.pis("PIS-09")
 def test_one_private_answer_refuses_the_host() -> None:
     with pytest.raises(DestinationRefused, match="not public"):
         public_addresses(DEST, lambda h, p: [PUBLIC, "10.0.0.7"])
@@ -112,6 +115,7 @@ def test_a_host_that_does_not_resolve_is_refused() -> None:
         public_addresses(DEST, fail)
 
 
+@pytest.mark.pis("PIS-09")
 def test_the_sender_connects_to_the_checked_address_and_keeps_the_host_for_tls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -301,6 +305,7 @@ def drafted(
     return job_id
 
 
+@pytest.mark.pis("PIS-01")
 def test_a_webhook_hears_only_jobs_its_owner_can_list(
     client: TestClient, store: InMemoryJobStore
 ) -> None:
@@ -316,6 +321,7 @@ def test_a_webhook_hears_only_jobs_its_owner_can_list(
     assert {d.status for d in store.deliveries.values()} == {"awaiting_review"}
 
 
+@pytest.mark.pis("PIS-05")
 def test_a_delivery_is_signed_and_says_only_what_changed(
     client: TestClient, store: InMemoryJobStore
 ) -> None:
@@ -370,6 +376,7 @@ def test_failures_are_retried_on_a_schedule_then_given_up(
     assert len(receiver.got) == len(RETRY_SECONDS) + 1
 
 
+@pytest.mark.pis("PIS-05", "PIS-09")
 def test_a_host_that_resolves_inside_is_never_called(
     client: TestClient, store: InMemoryJobStore
 ) -> None:

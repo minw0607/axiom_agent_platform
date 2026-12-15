@@ -12,7 +12,8 @@ What this platform does for each NIST AI RMF function, where the evidence for it
 
 | Control | Evidence | Limit |
 |---|---|---|
-| Recorded decisions: 20 ADRs, each with the options considered and the consequences | [docs/adr](adr/README.md) | Written by one author; no independent review board |
+| Recorded decisions: 22 ADRs, each with the options considered and the consequences | [docs/adr](adr/README.md) | Written by one author; no independent review board |
+| Platform isolation: twelve scenarios (cross-user access, retrieval partitioning, containment, injection to exfiltration, reconstruction, identity binding and more), each mapped to controls and tests, with results regenerated and checked in CI | [docs/platform-isolation.md](platform-isolation.md), [results](../evals/platform_isolation/v1/results.md), [ADR 0022](adr/0022-platform-isolation-suite.md) | Two gaps open: the gateway does not bind a call to a job, and the cloud has no network segmentation. Channel probes and trace-based reconstruction come from two companion repos, not yet run |
 | Separation of duties: role keys, and the API refuses a review from the job's submitter; a key listed under two roles stops the API from starting | `tests/test_review.py`, `tests/test_hardening.py`; the evidence bundle names submitter and reviewer | Keys are shared secrets, not a corporate identity provider |
 | Configuration over code: routing, thresholds, guardrail switches, apps and gateway rules in `config/` | [config](../config/README.md); CI fails when a switched-off guardrail weakens the attack gate | No approval workflow for config changes beyond code review |
 | Release gates enforced in CI on every push; live gates when prompts, agents, the workflow or routing change | [.github/workflows](../.github/workflows), `config/eval_gates.yaml` | Merges are not blocked until branch protection is on, and live gates need model keys as repository secrets; both pending |

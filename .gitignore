@@ -16,6 +16,8 @@ htmlcov/
 # Secrets and local settings
 .env
 .env.*
+# Your private denylist of confidential terms (scripts/check_denylist.py). Never commit it.
+.denylist.local
 !.env.example
 
 # Local runs

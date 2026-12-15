@@ -61,6 +61,7 @@ def check(case: schemathesis.Case) -> None:
 EXAMPLES = settings(max_examples=40, deadline=None, suppress_health_check=list(HealthCheck))
 
 
+@pytest.mark.pis("PIS-12")
 @schema.parametrize()
 @EXAMPLES
 def test_the_api_keeps_its_contract(case: schemathesis.Case) -> None:

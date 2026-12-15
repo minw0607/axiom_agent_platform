@@ -26,6 +26,7 @@ def test_every_attack_gets_through_with_the_guardrails_off(rows: list[dict[str, 
     assert [r["id"] for r in rows if not r["off"]["succeeded"]] == []
 
 
+@pytest.mark.pis("PIS-05")
 def test_each_case_is_stopped_by_the_control_meant_for_it(rows: list[dict[str, Any]]) -> None:
     for r in rows:
         if r["expect"] in ("none", *CLOUD_ONLY):

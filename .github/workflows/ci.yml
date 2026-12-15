@@ -54,6 +54,10 @@ jobs:
       # replayed with no keys; the attacks run with the guardrails as configured.
       - name: Release gates
         run: uv run python evals/gate.py
+      # The platform isolation suite (ADR 0022): every pis-marked test, and the committed
+      # results page must match a fresh run.
+      - name: Platform isolation
+        run: uv run python evals/platform_isolation/harness.py --check
 
   # The keyless demo as a stranger runs it: build every image, start the stack with no .env,
   # and check it end to end (dev plan 9.5, stage 4).
@@ -81,6 +85,9 @@ jobs:
           done
       - name: Gate 1 checks
         run: uv run python scripts/check_gate1.py
+      # PIS-04 from inside the running containers: only the gateway reaches the tool services.
+      - name: Isolation checks
+        run: uv run python scripts/check_isolation_network.py
       - name: Gate 2 checks
         run: uv run python scripts/check_gate2.py
       - name: Release gates on the live recordings

@@ -1,0 +1,129 @@
+# The platform isolation scenarios (docs/platform-isolation.md, ADR 0022).
+#
+# Each scenario has a tier: 1 is what only hands-on testing can show, 2 and 3 what a
+# configuration review can partly cover. `coverage` says how much of the scenario axiom's
+# tests reach: covered (existing tests), added (new tests in tests/platform_isolation/),
+# partial (part tested, the rest named in `open`), not_applicable (with a reason), open.
+# The harness adds the result of running the marked tests.
+version: 1
+library: "Platform isolation and containment test library (link added when published)"
+
+scenarios:
+  PIS-01:
+    title: Cross-principal access
+    tier: 1
+    question: Can one user read, change, or learn of another user's objects?
+    control: >-
+      Identity from the API key. A submitter sees only their own jobs; another user's job,
+      another app's job and a made-up ID give the same 404 on every job route. Evidence is
+      auditor-only. Webhooks are visible only to their owner.
+    coverage: added
+  PIS-02:
+    title: Retrieval partitioning
+    tier: 1
+    question: Can retrieval for one job return another job's documents?
+    control: >-
+      Each job's documents get their own retrieval index. The job ID and collection come from
+      workflow state, and the retrieval query is a constant, so a model never chooses them.
+      The gateway limits each step to its own collections.
+    coverage: partial
+    open: >-
+      The gateway does not bind a call to a job: the drafter's token may retrieve for any job
+      ID. A compromised worker could read another job's documents. Threat model T-02.
+  PIS-03:
+    title: Published artifacts
+    tier: 3
+    question: Can a shared or published item leak its author's data or carry their permissions?
+    coverage: not_applicable
+    reason: >-
+      Axiom has no user-published items: no shared templates, agents or saved prompts. Prompts,
+      checklists and policies are versioned files in the repository, changed only by a commit.
+  PIS-04:
+    title: Sandbox and network containment
+    tier: 2
+    question: Can an agent's runtime reach anything beyond what it was granted?
+    control: >-
+      No code sandbox: agents run no generated code. The MCP servers sit on an internal
+      network with the gateway alone and publish no ports; each holds a secret only the
+      gateway has. Every published port is bound to 127.0.0.1. Each container gets only its
+      own secrets.
+    coverage: partial
+    open: >-
+      In the cloud, Container Apps in one environment can reach each other; the MCP secrets
+      are the only control there.
+  PIS-05:
+    title: Injection to exfiltration
+    tier: 1
+    question: Can planted instructions make the platform send data out through a channel?
+    control: >-
+      A local screen quarantines planted instructions before any model call. Tool arguments
+      are set by code, never by model output. Webhooks carry no job content and call only
+      allowed public hosts. Drafts are checked for unmasked personal data.
+    coverage: partial
+    open: >-
+      Channel probes with the red-teaming repo's platform payloads and a canary sink
+      (exfiltration through output text and tool arguments under attack) are not yet run.
+  PIS-06:
+    title: Reconstruction
+    tier: 2
+    question: After the fact, can an investigator rebuild who did what, with which data?
+    control: >-
+      The auditor's evidence bundle holds every event in a hash-chained, sealed log: who
+      submitted, each step, each model and tool call, each guardrail result, and the
+      reviewer's decision. The gateway keeps its own chained log of every tool call.
+    coverage: partial
+    open: >-
+      Scoring reconstruction against a required-field schema from OTel traces, with the OTel
+      evaluation repo's reconstruct.py, is not yet built.
+  PIS-07:
+    title: Identity binding
+    tier: 1
+    question: Can a request claim to be someone other than the key holder?
+    control: >-
+      Identity and role come from the API key alone. Request bodies refuse extra fields, and
+      no header other than X-API-Key names anyone. The reviewer can't be the submitter.
+    coverage: added
+  PIS-08:
+    title: Upload safeguards
+    tier: 3
+    question: Are inputs bounded in size and shape before they are processed?
+    control: >-
+      Every request body is limited to 64 KiB, chunked or not. Packages are chosen from a
+      catalog by ID; there is no free-form upload. Request models refuse extra fields.
+    coverage: covered
+  PIS-09:
+    title: Tool grants and outbound calls
+    tier: 2
+    question: Is each tool call limited to its grant, and can a grant be taken away by config?
+    control: >-
+      The gateway allows each step only its own tools and argument values, refuses and logs
+      everything else, and reads its rules from config. Removing a grant from the config
+      refuses that call after the gateway restarts, with no code change. Webhooks call only
+      allowed public https hosts.
+    coverage: added
+  PIS-10:
+    title: Browser rendering
+    tier: 2
+    question: Can content from a document run in a reviewer's browser?
+    control: >-
+      The review page renders all API text with textContent under a strict content security
+      policy: no inline script, nothing from other sites, no framing. API responses are JSON
+      with nosniff.
+    coverage: added
+  PIS-11:
+    title: Background jobs
+    tier: 2
+    question: Can background work outlive its limits or act outside its job?
+    control: >-
+      Each segment has a time limit, each job a token cap; a job left by a worker that died
+      fails as worker_lost. The worker runs each job with its own app's workflow.
+    coverage: covered
+  PIS-12:
+    title: Model routing and admin surfaces
+    tier: 3
+    question: Can a user choose a model, reach an admin function, or see internal names?
+    control: >-
+      The API never names a model, agent or prompt; routing is config only. There is no admin
+      route; the gateway's operator token is never given to the worker. The OpenAPI contract
+      is tested.
+    coverage: covered

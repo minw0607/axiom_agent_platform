@@ -32,6 +32,7 @@ def headers(who: str) -> dict[str, str]:
 # The page -----------------------------------------------------------------------------------
 
 
+@pytest.mark.pis("PIS-10")
 def test_the_page_and_its_assets_are_served_with_a_strict_policy(client: TestClient) -> None:
     page = client.get("/review")
     assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
@@ -55,6 +56,7 @@ def test_the_page_needs_no_key_but_the_data_does(client: TestClient) -> None:
     assert client.get("/v1/memos").status_code == 401
 
 
+@pytest.mark.pis("PIS-10")
 def test_the_page_loads_nothing_from_elsewhere_and_has_no_inline_script() -> None:
     html = (REVIEW_PAGE / "index.html").read_text()
     assert not re.search(r"(src|href)=\"(https?:)?//", html)
@@ -62,6 +64,7 @@ def test_the_page_loads_nothing_from_elsewhere_and_has_no_inline_script() -> Non
     assert not re.search(r"\son[a-z]+\s*=", html)  # no inline event handlers
 
 
+@pytest.mark.pis("PIS-10")
 def test_the_page_renders_api_text_as_text_never_as_html() -> None:
     js = (REVIEW_PAGE / "review.js").read_text()
     for sink in (
@@ -102,6 +105,7 @@ def test_me_names_the_key_holder_and_role(
     assert client.get("/v1/me", headers=headers(who)).json() == {"name": name, "role": role}
 
 
+@pytest.mark.pis("PIS-07")
 def test_me_rejects_an_unknown_key(client: TestClient) -> None:
     assert client.get("/v1/me", headers={"X-API-Key": "nope"}).status_code == 401
 
@@ -115,6 +119,7 @@ def test_packages_list_the_catalog_without_the_scenario(client: TestClient) -> N
     assert all(set(p) == {"package_id", "borrower_name", "industry"} for p in items)
 
 
+@pytest.mark.pis("PIS-01")
 def test_submitters_list_only_their_own_jobs(client: TestClient) -> None:
     mine = submit(client, "pkg-01", key="a").json()["job_id"]
     theirs = submit(client, "pkg-02", key="b", who="other").json()["job_id"]

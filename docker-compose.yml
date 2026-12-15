@@ -9,7 +9,9 @@
 # named in its AXIOM_DEMO_KEYS and only where .env leaves them empty, so .env always wins.
 #
 # The platform reaches the tool services only through tool-gateway (ADR 0014). The services
-# publish no ports; the gateway alone holds their secrets.
+# publish no ports, the gateway alone holds their secrets, and they sit on a network of their
+# own that only the gateway joins, so no other container can even open a connection to them
+# (ADR 0022, PIS-04).
 #
 # Optional profiles: --profile evals (MLflow).
 
@@ -98,6 +100,7 @@ services:
     command: ["sh", "/usr/local/bin/with-demo-keys.sh", "python", "-m", "regulus.service"]
     depends_on: *after-demo-keys
     volumes: *demo-keys
+    networks: [tools]
 
   gkn-mcp:
     image: gkn-mcp:0.2.0
@@ -117,6 +120,7 @@ services:
       - ./docker/with-demo-keys.sh:/usr/local/bin/with-demo-keys.sh:ro
       - ./data/synthetic/credit_policy:/references/credit_policy:ro
       - ./data/lending_refs:/references/lending_refs:ro
+    networks: [tools]
 
   # The only route to the tool services (ADR 0014). Each caller has its own token; every call,
   # allowed or refused, goes to a hash-chained log in the gateway-data volume.
@@ -141,6 +145,8 @@ services:
         condition: service_started
     ports:
       - "127.0.0.1:8003:8003"
+    # The only service on both networks: the platform's side and the tool services' side.
+    networks: [default, tools]
     volumes:
       - gateway-data:/var/lib/axiom-gateway
       - ./.demo:/run/axiom-demo:ro
@@ -265,6 +271,11 @@ services:
       - "127.0.0.1:5050:5000" # eval UI, local only (macOS AirPlay holds port 5000)
     volumes:
       - mlflow-data:/mlflow
+
+networks:
+  default:
+  # The tool services and the gateway only.
+  tools:
 
 volumes:
   postgres-data:
